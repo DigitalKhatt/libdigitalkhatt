@@ -26,29 +26,37 @@
 enum class StartEndLig {
 	StartEnd,
 	Start,
-	End
+	End,
+  EndKashida
 };
 
 
 struct GlyphExpansion {
-	float MinLeftTatweel;
-	float MaxLeftTatweel;
-	float MinRightTatweel;
-	float MaxRightTatweel;
+	float MinLeftTatweel = 0.0;
+	float MaxLeftTatweel = 0.0;
+	float MinRightTatweel = 0.0;
+	float MaxRightTatweel = 0.0;
+  int weight = 1;
+  int level = 0;
 	StartEndLig startEndLig;
+  bool shrinkIsAbsolute = false;
+  bool stretchIsAbsolute = true;
+  
 };
 
 
 
 class JustificationContext {
 public:
-	static QVector<unsigned int> GlyphsToExtend;
-	static QVector<unsigned int> Substitutes;
-	static QMap<unsigned int, GlyphExpansion> Expansions;
+	std::vector<unsigned int> GlyphsToExtend;
+	std::vector<unsigned int> Substitutes;
+	std::unordered_map<unsigned int, GlyphExpansion> Expansions;
+  int totalWeight = 0;
 
-	static void clear() {
+	void clear() {
 		GlyphsToExtend.clear();
 		Substitutes.clear();
 		Expansions.clear();
+    totalWeight = 0;
 	}
 };
