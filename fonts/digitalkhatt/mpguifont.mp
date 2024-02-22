@@ -922,4 +922,8 @@ enddef;
 input myfontbase.mp;
 input ayah.mp;
 
+def generateAlternate(suffix macroname)(expr lt, rt) =
+beginchar(alternatechar,983040,-1,-1,-1);macroname(lt,rt);charlt:=lt;charrt:=rt;endchar;
+enddef;
+
 
