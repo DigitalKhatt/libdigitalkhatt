@@ -20,8 +20,6 @@
 %mpost -numbersystem double -mem mpguifont
 %math_mode
 
-input mfplain.mp;
-
 def drawoptions(text t) =
   def _op_ = t enddef;
 enddef;
@@ -90,10 +88,10 @@ def makechardef(suffix name)(expr c,w_sharp,g_type)(text t) =
     originalglyph := str name;   
   enddef;  
   expandafter vardef scantokens(str name & "_")(expr _lt,_rt) =    
-    save _params;
-    _params0 := _lt;
-    _params1 :=_rt;   	  
-    name$(_params);    
+    save params;
+    params0 := _lt;
+    params1 :=_rt;   	  
+    name$(params);    
   enddef;
   beginchar(name,c,w_sharp,g_type,-1);
     charlt := params0;
@@ -790,7 +788,7 @@ fi
 enddef;
 vardef leii[](expr dft,dmax) =
 _maxA := maxA@ ?? 20;
-_minA := minA@ ?? -1;
+_minA := minA@ ?? 0;
 factor_ := (params@ - _minA) / (_maxA - _minA);
 dft + factor_ * dmax
 enddef;
@@ -925,21 +923,24 @@ vardef getDigitName(expr digit) =
   fi
 enddef;
 
-vardef genAyaNumber(suffix ayaname)(expr ayaNumber) =
+vardef genAyaNumber(suffix ayaname)(expr ayaNumber, maxWidth) =
 
-  save ayapic,position,digitheight,digittrans,digitname,digitvalue,digitkern;
+  save ayapic,position,digitheight,digittrans,digitname,digitvalue,digitkern,width_;
   string digitname[];
   picture ayapic,digitspic[]; 
   transform digittrans[];
-  numeric  digitvalue[];
+  numeric  digitvalue[],width_[];
   ayapic := ayaname.pic;
-  digitheight := 120;
+  digitheight := 110;
   digitkern := 40;
+  width_0:=getWidth(ayapic);
+  drawcomp(ayaname,identity);
   if ayaNumber < 10 :
     digitname.1 := getDigitName(ayaNumber);
     digitspic.1 := scantokens(digitname.1)pic;
-    position := getWidth(ayapic)/2 - getWidth(digitspic.1)/2;
+    position := width_0/2 - getWidth(digitspic.1)/2;
     digittrans.1 := identity shifted (position,digitheight);
+    drawcomp(scantokens digitname.1,digittrans.1);
   elseif ayaNumber < 100 : 
     digitvalue.1 := ayaNumber mod 10;
     digitvalue.2 := ayaNumber div 10;
@@ -947,9 +948,11 @@ vardef genAyaNumber(suffix ayaname)(expr ayaNumber) =
     digitname.2 := getDigitName(digitvalue.2);
     digitspic.1 := scantokens(digitname.1)pic;
     digitspic.2 := scantokens(digitname.2)pic;
-    position := getWidth(ayapic)/2 - (getWidth(digitspic.1) + getWidth(digitspic.2) + digitkern)/2;
+    position := width_0/2 - (getWidth(digitspic.1) + getWidth(digitspic.2) + digitkern)/2;
     digittrans.2 := identity shifted (position,digitheight);
     digittrans.1 := identity shifted (position + getWidth(digitspic.2) + digitkern,digitheight);
+    drawcomp(scantokens digitname.1,digittrans.1);
+    drawcomp(scantokens digitname.2,digittrans.2);
   else:
     digitvalue.1 := ayaNumber mod 10;
     digitvalue.2 := (ayaNumber div 10) mod 10;
@@ -960,16 +963,21 @@ vardef genAyaNumber(suffix ayaname)(expr ayaNumber) =
     digitspic.1 := scantokens(digitname.1)pic;
     digitspic.2 := scantokens(digitname.2)pic;
     digitspic.3 := scantokens(digitname.3)pic;
-    position := getWidth(ayapic)/2 - (getWidth(digitspic.1) + getWidth(digitspic.2) + getWidth(digitspic.3) + 2digitkern)/2;
-    digittrans.3 := identity shifted (position,digitheight);
-    digittrans.2 := identity shifted (position + getWidth(digitspic.3) + digitkern,digitheight);
-    digittrans.1 := identity shifted (position + getWidth(digitspic.3) + getWidth(digitspic.2) + 2*digitkern,digitheight);
+    position := width_0/2 - (getWidth(digitspic.1) + getWidth(digitspic.2) + getWidth(digitspic.3) + 2digitkern)/2;
+    picture _pic;numeric _scale;
+    _pic := image(
+     draw digitspic.3;
+     draw digitspic.2 shifted (getWidth(digitspic.3) + digitkern,0);
+     draw digitspic.1 shifted (getWidth(digitspic.3) + getWidth(digitspic.2) + 2*digitkern,0);
+    );
+    width_1:=getWidth(_pic);
+    if width_1 > maxWidth :
+      _scale := maxWidth / width_1 ;
+      _pic := _pic xscaled _scale;
+      position := (width_0 - getWidth(_pic))/2;         
+    fi
+    draw _pic shifted (position,digitheight);
   fi
-
-  drawcomp(ayaname,identity);
-  if known digittrans.1 : drawcomp(scantokens digitname.1,digittrans.1); fi
-  if known digittrans.2 : drawcomp(scantokens digitname.2,digittrans.2); fi
-  if known digittrans.3 : drawcomp(scantokens digitname.3,digittrans.3); fi
 
 
 enddef;
@@ -987,10 +995,59 @@ vardef tint(expr srgb,factor)=
   inv := 1/2.2;
   (newR ** inv,newG ** inv,newB ** inv)
 enddef;	
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-input myfontbase.mp;
-nametable.familyName := "DigitalKhatt New Madina";
-lineheight := 88;
-penwidth := 88;
-joinvector := ljoinvector := rjoinvector := (16,lineheight);
-nuqta := 1.4penwidth;
+vardef directionatpoint expr pt of p =
+ save x_,y_; (x_,y_)=p intersectiontimes pt;
+ if x_<0: errmessage("The paths don't intersect"); origin
+ else: direction x_ of p fi enddef;
+vardef split expr gt of p =  
+  save t,start,endt,_pt; numeric t,start,endt; pair _pt[];
+  start:= floor(gt);
+  t := gt - start; 
+  if t = 0 :
+    start := gt - 1;
+    endt := gt + 1;
+    _pt2.5 := point gt of p;show _pt2.5;
+    subpath(0,start) of p .. controls postcontrol start of p  and round(precontrol gt of p) .. 
+    (round(xpart _pt2.5),round(ypart _pt2.5)) .. controls round(postcontrol gt of p) and precontrol endt of p .. 
+    subpath(endt,length p-1) of p 
+    if cycle p :  .. controls postcontrol length p-1 of p and precontrol 0 of p ..  cycle fi
+  else :     
+     % Casteljau 
+     endt := ceiling(gt);
+    _pt1 := point start of p;
+    _pt2 := postcontrol start of p;
+    _pt2.5 := point gt of p;
+    _pt3 := precontrol endt of p;
+    _pt4 := point endt of p;
+
+    _pt12 := (1-t) * _pt1 + t * _pt2;
+    _pt23 := (1-t) * _pt2 + t * _pt3;
+    _pt34 := (1-t) * _pt3 + t * _pt4;
+    _pt1223 := round((1-t) * _pt12 + t * _pt23);
+    _pt2334 := round((1-t) * _pt23 + t * _pt34);
+    
+    subpath(0,start) of p .. controls _pt12  and _pt1223 .. 
+    (round(xpart _pt2.5),round(ypart _pt2.5)) .. controls _pt2334 and _pt34 .. 
+    subpath(endt,length p-1) of p 
+    if cycle p :  .. controls postcontrol length p-1 of p and precontrol 0 of p ..  cycle fi
+  fi
+enddef;
+
+vardef roundwidth expr pic =
+  save p,ledge,redge,currentpicture,x_,y_,tint,cp;
+  path p,ledge,redge,cp;
+  picture currentpicture;
+  pair intpoint;
+  currentpicture := nullpicture;
+  ledge := llcorner pic -- ulcorner pic;
+  redge := lrcorner pic -- urcorner pic;
+  for item within pic:
+    p := pathpart item;
+    tint := xpart(p intersectiontimes ledge);
+    cp:= if tint < 0 : p else: split tint of p fi;
+    tint := xpart(p intersectiontimes redge);
+    cp:= if tint < 0 : cp else: split tint of cp fi;
+    fill cp;
+  endfor
+  currentpicture
+enddef;
