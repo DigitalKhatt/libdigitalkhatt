@@ -23,6 +23,8 @@
 #include "hb.h"
 #include "metafont.h"
 namespace {
+constexpr char openFontLicenseUrl[] = "https://openfontlicense.org/";
+
 void appendBytes(digitalkhatt::ByteBuffer& destination,
                  std::string_view source) {
   destination.append(std::span(
@@ -322,7 +324,9 @@ void ToOpenType::initiliazeGlobals() {
   globalValues.familyName = ot_layout->font->familyName();
   globalValues.subFamilyName = "Regular";
   globalValues.Copyright = ot_layout->font->copyright();
-  globalValues.License = R"license(This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: http://scripts.sil.org/OFL)license";
+  globalValues.License = "This Font Software is licensed under the SIL Open Font "
+                         "License, Version 1.1. This license is available with a FAQ at: ";
+  globalValues.License += openFontLicenseUrl;
 }
 
 void ToOpenType::setGIds() {
@@ -840,7 +844,7 @@ digitalkhatt::ByteBuffer ToOpenType::name() {
   names.push_back(Name{11, "https://github.com/DigitalKhatt"});
   names.push_back(Name{12, "https://github.com/DigitalKhatt"});
   names.push_back(Name{13, globalValues.License});
-  names.push_back(Name{14, "http://scripts.sil.org/OFL"});
+  names.push_back(Name{14, openFontLicenseUrl});
 
   names.push_back(Name{16, globalValues.familyName});
   names.push_back(Name{17, globalValues.subFamilyName});
