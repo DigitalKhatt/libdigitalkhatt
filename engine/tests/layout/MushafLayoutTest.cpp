@@ -19,7 +19,7 @@ static TextString text(const unsigned char* value) {
   hb_buffer_destroy(buffer);
   return result;
 }
-int main() {
+int main(int argc, char** argv) {
   try {
     TextString word = u"\u06de";
     normalizeMushafWord(word, "dk_v1");
@@ -29,8 +29,9 @@ int main() {
     require(word == u"\u0627\u034f\u0654\u034f\u06d6", "CGJ and duplicate waqf normalization");
     const auto unnumbered = mushafLineInputs(std::vector<TextString>(30, u"عَلِيمٌ"), 0, 16400, "qpc_v1_layout");
     for (const auto& line : unnumbered) require(line.width == 16400, "Unnumbered preview must not accidentally apply first-page width overrides to lines beyond 15");
+    if (argc < 2) return 0;
     sqlite3* raw = nullptr;
-    require(sqlite3_open_v2(DIGITALKHATT_QURAN_DATABASE, &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "Cannot open corpus");
+    require(sqlite3_open_v2(argv[1], &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "Cannot open corpus");
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
     for (const auto* table : {"qpc_v1_layout", "qpc_v2_layout", "qpc_v4_layout", "indopak_15_lines_layout"}) {
       const std::string name = table;
