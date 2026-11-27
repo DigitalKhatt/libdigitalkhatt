@@ -250,7 +250,7 @@ ADD_FLEX_BISON_DEPENDENCY(OtLayoutFeaScanner OtLayoutFeaParser)
 # an installed shared library via find_package(digitalkhatt_otlayout CONFIG).
 # Under Emscripten a SHARED lib becomes a runtime-loaded "side module" (a
 # separate .so the wasm executable fetches over the network at startup) --
-# VisualMetaFontWasm is the only wasm consumer and nothing deploys that .so
+# digitalkhattwasm is the browser consumer and nothing deploys that .so
 # alongside it, so build it as a plain statically-linked-in library there
 # instead.
 set(DIGITALKHATT_OTLAYOUT_LIB_TYPE SHARED)

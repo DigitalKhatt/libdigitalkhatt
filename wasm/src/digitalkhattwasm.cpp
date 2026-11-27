@@ -17,21 +17,11 @@
  * <https: //www.gnu.org/licenses />.
 */
 
-// quick_example.cpp
-
-
-#include <iostream>
-
-
-
-#include "metafont.h"
-
-
 #include "quranshaper.h"
 
 using namespace emscripten;
 
-EMSCRIPTEN_BINDINGS(my_module) {
+EMSCRIPTEN_BINDINGS(digitalkhattwasm) {
   function("getInitializationStage", &getInitializationStage);
 
 	enum_<LineType>("LineType")
@@ -63,7 +53,6 @@ EMSCRIPTEN_BINDINGS(my_module) {
 
 	register_vector<GlyphLayoutInfo>("VectorGlyphLayoutInfo");
 	register_vector<LineLayoutInfo>("VectorLineLayoutInfo");
-	register_vector<SuraLocation>("VectorSuraLocation");
 	register_vector<digitalkhatt::TextString>("VectorString");
 	register_vector<double>("VectorDouble");
 	register_vector<int>("VectorInt");
@@ -79,37 +68,18 @@ EMSCRIPTEN_BINDINGS(my_module) {
     .field("xscale", &LineLayoutInfo::xscale)
 		;
 
-	value_object<SuraLocation>("SuraLocation")
-		.field("name", &SuraLocation::name)
-		.field("pageNumber", &SuraLocation::pageNumber)
-		.field("x", &SuraLocation::x)
-		.field("y", &SuraLocation::y)
-		;
-
   class_<PageResult>("PageResult")
     .property("page", &PageResult::page)
     .property("originalPage", &PageResult::originalPage);
 
-	class_<QuranShaper>("QuranShaper")
-		.constructor<>()
-		.function("initilizeMetapost", &QuranShaper::initilizeMetapost)
-		.function("executeMetapost", &QuranShaper::executeMetapost)
-		.function("initLayout", &QuranShaper::initLayout)
-		.function("initLookup", &QuranShaper::initLookup)
-		.function("shapePage", &QuranShaper::shapePage)
-		.function("displayGlyph", &QuranShaper::displayGlyph)
-		.function("clearAlternates", &QuranShaper::clearAlternates)
-		.function("getGlyphName", &QuranShaper::getGlyphName)
-		.function("getGlyphCode", &QuranShaper::getGlyphCode)
-		.function("drawPathByName", &QuranShaper::drawPath)
-		.function("getSuraLocations", &QuranShaper::getSuraLocations)
-    .function("getTexNbPages", &QuranShaper::getTexNbPages)
-		.function("shapeText", &QuranShaper::shapeText)
-		;
-
-  class_<OtLayoutMushaf, base<QuranShaper>>("OtLayoutMushaf")
+  class_<OtLayoutMushaf>("OtLayoutMushaf")
     .constructor<>()
     .constructor<std::string>()
+    .function("executeMetapost", &OtLayoutMushaf::executeMetapost)
+    .function("drawPathByName", &OtLayoutMushaf::drawPath)
+    .function("shapeText", &OtLayoutMushaf::shapeText)
+    .function("displayGlyph", &OtLayoutMushaf::displayGlyph)
+    .function("clearAlternates", &OtLayoutMushaf::clearAlternates)
     .function("shapeMushafPage", &OtLayoutMushaf::shapeMushafPage)
     .function("mushafPageWidth", &OtLayoutMushaf::mushafPageWidth)
     .function("scaleBy", &OtLayoutMushaf::scaleBy);

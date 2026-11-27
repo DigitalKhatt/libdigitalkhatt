@@ -24,4 +24,15 @@ With a single-configuration build, the native tools are in `build/digitalkhatt/`
 build/digitalkhatt/digitalkhatt_generate_opentype --profile justification -o madina.otf /path/to/madinafont/madina.mp
 ```
 
+## Browser runtime
+
+The Emscripten build produces `digitalkhattwasm.js` and `digitalkhattwasm.wasm` in `build-wasm/wasm/`. Build them directly from this checkout.
+
+```sh
+emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build-wasm --target digitalkhattwasm
+```
+
+Supply font side modules built with the same Emscripten toolchain. To link a known set at startup, pass their absolute paths as a semicolon-separated list in `-DDIGITALKHATTWASM_FONT_MODULES=...`. With the list empty, the main module exports symbols for plugins supplied at runtime. The DigitalKhatt workspace's Emscripten presets build the three Mushaf font plugins and stage the complete bundle for `digitalkhatt-js`.
+
 DigitalKhatt is sponsored by Tarteel. [Tarteel](https://www.tarteel.ai/)
