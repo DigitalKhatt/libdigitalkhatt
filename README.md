@@ -1,6 +1,6 @@
 # DigitalKhatt engine
 
-DigitalKhatt builds dynamic Arabic fonts from MetaPost sources and shapes and justifies Mushaf text. The C++ library, native command-line tools, and font plugin headers are in `engine/`. The repository includes the shared MetaPost macros, PDF resources, customized MPLib, and the pinned DigitalKhatt HarfBuzz fork.
+DigitalKhatt builds dynamic Arabic fonts from MetaPost sources and shapes and justifies Mushaf text. The C++ library and font plugin headers are in `engine/`. Command-line programs, layout comparisons, and conversion scripts live in `tools/`. The repository includes the shared MetaPost macros, PDF resources, customized MPLib, and the pinned DigitalKhatt HarfBuzz fork.
 
 ## Build and install
 
@@ -18,11 +18,13 @@ Font projects use `find_package(digitalkhatt_otlayout CONFIG REQUIRED)` and link
 
 To exercise the installed package with a real font during CTest, set `-DDIGITALKHATT_PACKAGE_TEST_FONT=/path/to/madinafont` when configuring the engine. For the full Mushaf corpus test, set `-DDIGITALKHATT_QURAN_DATABASE=/path/to/quran-data.sqlite`. The corpus is supplied separately. The native Mushaf tools also accept `--database PATH` at runtime.
 
-With a single-configuration build, the native tools are in `build/digitalkhatt/`. For example, after building the Madina plugin and placing it beside `madina.mp`, export an OpenType font with the following command. [Mushaf CLI guide](engine/docs/generate-mushaf.md)
+With a single-configuration build, the native tools are in `build/tools/`. For example, after building the Madina plugin and placing it beside `madina.mp`, export an OpenType font with the following command. [Mushaf CLI guide](engine/docs/generate-mushaf.md)
 
 ```sh
-build/digitalkhatt/digitalkhatt_generate_opentype --profile justification -o madina.otf /path/to/madinafont/madina.mp
+build/tools/digitalkhatt_generate_opentype --profile justification -o madina.otf /path/to/madinafont/madina.mp
 ```
+
+Configure with `-DDIGITALKHATT_BUILD_QT_TOOLS=ON` to build the layout rendering comparison with Qt 5. VisualMetaFont defaults this option to its GUI setting. [Layout rendering guide](tools/compare_layout_rendering.md) · [Binary comparison guide](tools/compare_layout_binaries.md)
 
 ## Browser runtime
 

@@ -10,10 +10,11 @@ Build from the **digitalkhatt workspace root**, using the existing macOS preset:
 
 ```sh
 cmake --build --preset release-macos --target digitalkhatt_compare_layout_rendering
-build/vscode-nmc/visualmetafont/tools/Release/digitalkhatt_compare_layout_rendering --help
+build/vscode-nmc/visualmetafont/lib/tools/Release/digitalkhatt_compare_layout_rendering --help
 ```
 
-Other configured native builds can build the same target with
+To enable the target in a standalone library build, configure with
+`-DDIGITALKHATT_BUILD_QT_TOOLS=ON`. Then run
 `cmake --build BUILD_DIR --config Release --target digitalkhatt_compare_layout_rendering`.
 The tool links the shared `digitalkhatt::otlayout` library and Qt Core/Gui/Svg.
 
@@ -26,7 +27,7 @@ all source paths and hashes in `inputs.glyphSourceFiles`; the previous
 ## Reproduce the first Basmala's broken join
 
 ```sh
-build/vscode-nmc/visualmetafont/tools/Release/digitalkhatt_compare_layout_rendering \
+build/vscode-nmc/visualmetafont/lib/tools/Release/digitalkhatt_compare_layout_rendering \
   --project oldmadinafont/oldmadina.mp \
   --binary /Users/amin/projects/tarteel/mobile-app/assets/data/oldmadinaLayout.bin \
   --glyph-map oldmadinafont/output/oldmadina.json \
@@ -128,7 +129,7 @@ parity. Internal MetaPost fill colors/non-fill graphics and surah-title lines
 Run the analytic measurement checks with:
 
 ```sh
-build/vscode-nmc/visualmetafont/tools/Release/digitalkhatt_compare_layout_rendering --self-test
+build/vscode-nmc/visualmetafont/lib/tools/Release/digitalkhatt_compare_layout_rendering --self-test
 ```
 
 With `BUILD_TESTING`, the same checks are registered as

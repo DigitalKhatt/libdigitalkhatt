@@ -41,7 +41,7 @@ CSV report.  **Regenerate `oldmadina.otf` first** — a stale font shifts every
 GSUB lookup index and every line will differ:
 
 ```bash
-cd oldmadinafont && ../build/<config>/visualmetafont/lib/digitalkhatt/Release/digitalkhatt_generate_opentype \
+cd oldmadinafont && ../build/<config>/visualmetafont/lib/tools/Release/digitalkhatt_generate_opentype \
     -o output/oldmadina.otf oldmadina.mp
 ```
 

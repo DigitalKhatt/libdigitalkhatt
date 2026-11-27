@@ -12,7 +12,7 @@ Python's standard library is sufficient. The HTML is self-contained and works
 offline without a server.
 
 ```sh
-python3 engine/tools/compare_placements.py \
+python3 tools/compare_placements.py \
   --before-executable /absolute/baseline/digitalkhatt_generate_mushaf \
   --after-executable /absolute/current/digitalkhatt_generate_mushaf \
   --config /absolute/settings.json \
@@ -94,7 +94,7 @@ medial and unrelated glyphs remain outside this scope. CLI overrides are
 The GUI controls are under Placement / Special placements / Reh / Waw followed
 by initial Beh. Gaps, clearance floors, overhang percentage/cap and kasra horizontal
 compliance persist in QSettings and export in the `xpbd.rehWaw` and
-`xpbd.compliance` snapshot objects. See the [settings table](../docs/generate-mushaf.md)
+`xpbd.compliance` snapshot objects. See the [settings table](../engine/docs/generate-mushaf.md)
 for names and defaults.
 
 A clear balanced gap at the current tip position has priority. The dot may

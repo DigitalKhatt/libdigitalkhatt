@@ -19,7 +19,7 @@ manifest and CSV audit are in `output/pdf/xpbd-corpus/final/` relative to the
 workspace root. The run took approximately 56 seconds. Reproduce it with:
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
+build/mushaf-cli/visualmetafont/lib/tools/digitalkhatt_generate_mushaf \
   --config output/pdf/xpbd-corpus/final/mushaf.settings.json \
   --output mushaf.pdf
 ```
