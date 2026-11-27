@@ -6,7 +6,7 @@ packages are needed to compare saved exports. Outlines are read directly;
 interpolated v3 layouts are not accepted.
 
 ```sh
-python3 visualmetafont/lib/digitalkhatt/tools/compare_layout_binaries.py \
+python3 engine/tools/compare_layout_binaries.py \
   --before before.bin --after after.bin \
   --before-repeat before-repeat.bin --after-repeat after-repeat.bin \
   --output-dir output/pdf/layout-comparison
@@ -29,7 +29,7 @@ by line rather than word. `--line-spacing` sets their assumed baseline spacing.
 The native CLI uses the same Qt-free v4 writer as the GUI:
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
+build/digitalkhatt/digitalkhatt_generate_mushaf \
   --config settings.json -o output/pdf/mushaf.pdf \
   --layout-binary output/pdf/mushaf.bin
 ```

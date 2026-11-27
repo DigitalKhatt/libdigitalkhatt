@@ -309,6 +309,7 @@ target_link_libraries(digitalkhatt_otlayout PUBLIC
   glaze::glaze
 )
 set_target_properties(digitalkhatt_otlayout PROPERTIES
+  DIGITALKHATT_RESOURCE_DIR "${DIGITALKHATT_ENGINE_RESOURCES}"
   POSITION_INDEPENDENT_CODE ON
   WINDOWS_EXPORT_ALL_SYMBOLS ON
 )
@@ -331,18 +332,19 @@ if(NOT EMSCRIPTEN)
   add_executable(digitalkhatt_generate_mushaf tools/generate_mushaf.cpp)
   target_link_libraries(digitalkhatt_generate_mushaf PRIVATE digitalkhatt::pdf digitalkhatt_layout_export ${DIGITALKHATT_SQLITE3_LIBRARY})
   target_compile_definitions(digitalkhatt_generate_mushaf PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont"
-    DIGITALKHATT_QURAN_DATABASE="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/quran-data.sqlite"
-    DIGITALKHATT_PDF_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources"
+    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+    DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
+    DIGITALKHATT_PDF_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}"
     DIGITALKHATT_LAYOUT_LIBRARY="$<TARGET_FILE:digitalkhatt_otlayout>"
   )
   if(BUILD_TESTING)
     add_executable(digitalkhatt_test_mushaf_layout tests/layout/MushafLayoutTest.cpp)
     target_link_libraries(digitalkhatt_test_mushaf_layout PRIVATE digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
-    target_compile_definitions(digitalkhatt_test_mushaf_layout PRIVATE
-      DIGITALKHATT_QURAN_DATABASE="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/quran-data.sqlite"
-    )
     add_test(NAME digitalkhatt.mushaf_layout COMMAND digitalkhatt_test_mushaf_layout)
+    if(EXISTS "${DIGITALKHATT_QURAN_DATABASE}")
+      add_test(NAME digitalkhatt.mushaf_corpus COMMAND digitalkhatt_test_mushaf_layout
+        "${DIGITALKHATT_QURAN_DATABASE}")
+    endif()
   endif()
 
   add_executable(digitalkhatt_generate_opentype
@@ -352,21 +354,21 @@ if(NOT EMSCRIPTEN)
   add_executable(digitalkhatt_test_singlepos_functions tests/otlayout/SinglePosFunctionTest.cpp)
   target_link_libraries(digitalkhatt_test_singlepos_functions PRIVATE digitalkhatt::otlayout)
   target_compile_definitions(digitalkhatt_test_singlepos_functions PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont"
+    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
   )
   if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
     if(BUILD_TESTING)
       add_executable(digitalkhatt_test_mark_anchor_resolution tests/otlayout/MarkAnchorResolutionTest.cpp)
       target_link_libraries(digitalkhatt_test_mark_anchor_resolution PRIVATE digitalkhatt::otlayout)
       target_compile_definitions(digitalkhatt_test_mark_anchor_resolution PRIVATE
-        DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont")
+        DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
       add_dependencies(digitalkhatt_test_mark_anchor_resolution madina_font)
       add_test(NAME digitalkhatt.mark_anchor_resolution COMMAND digitalkhatt_test_mark_anchor_resolution
         "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
       add_executable(digitalkhatt_test_lookup_patterns tests/otlayout/LookupPatternsTest.cpp)
       target_link_libraries(digitalkhatt_test_lookup_patterns PRIVATE digitalkhatt::otlayout)
       target_compile_definitions(digitalkhatt_test_lookup_patterns PRIVATE
-        DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont")
+        DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
       add_dependencies(digitalkhatt_test_lookup_patterns madina_font)
       add_test(NAME digitalkhatt.lookup_patterns COMMAND digitalkhatt_test_lookup_patterns
         "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
@@ -387,7 +389,7 @@ if(NOT EMSCRIPTEN)
     PRIVATE digitalkhatt::otlayout
   )
   target_compile_definitions(digitalkhatt_generate_opentype PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont"
+    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
   )
 
   add_executable(digitalkhatt_compare_mushaf_shaping
@@ -403,8 +405,8 @@ if(NOT EMSCRIPTEN)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/justify
   )
   target_compile_definitions(digitalkhatt_compare_mushaf_shaping PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/metafont"
-    DIGITALKHATT_QURAN_DATABASE="${CMAKE_CURRENT_SOURCE_DIR}/../../src/Resources/quran-data.sqlite"
+    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+    DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
   )
 endif()
 

@@ -7,26 +7,23 @@ The native executable and PDF/report libraries have no Qt dependency.
 
 ## Build
 
-From the workspace root, with C++23, CMake, Ninja, Flex, Bison and SQLite available:
+From the engine repository root, configure a Release build with the Quran database you want to use.
 
 ```sh
-cmake -S . -B build/mushaf-cli -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DDIGITALKHATT_BUILD_GUI=OFF
-cmake --build build/mushaf-cli --target digitalkhatt_generate_mushaf oldmadina_font
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DDIGITALKHATT_QURAN_DATABASE=/path/to/quran-data.sqlite
+cmake --build build --target digitalkhatt_generate_mushaf
 ```
 
-Use the corresponding font plugin target for other projects. The `.mp`,
-`glyphs.mp`, feature/parameter files and compiled font plugin must be present
-beside each other. Dependencies use the repository's existing CMake packages.
-On macOS, configure Homebrew Flex/Bison and a C++23 compiler when the system
-versions are older. The verified local native build also used
-`DIGITALKHATT_BUILD_FONT_PROJECTS=OFF` and the already-built font plugin.
+The examples use a sibling `../oldmadinafont` checkout. Build the font plugin
+with the same engine and place it beside the project's `.mp`, glyph sources,
+and feature and parameter files. [Engine build and font plugin instructions](../../README.md#build-and-install)
 
 ## Generate a PDF
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
-  oldmadinafont/oldmadina.mp --output mushaf.pdf
+build/digitalkhatt/digitalkhatt_generate_mushaf \
+  ../oldmadinafont/oldmadina.mp --output mushaf.pdf
 ```
 
 The default output is `mushaf.pdf` in the working directory. The CLI defaults
@@ -206,8 +203,8 @@ adjusted spacing when Force is enabled; No Style still leaves any remaining
 overflow unscaled.
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
-  oldmadinafont/oldmadina.mp --layout qpc_v1_layout \
+build/digitalkhatt/digitalkhatt_generate_mushaf \
+  ../oldmadinafont/oldmadina.mp --layout qpc_v1_layout \
   --justifier decl-policy --style font-size-xscale --shrink standard \
   --line-spacing 1683 --tajweed --force --report --output mushaf.pdf
 ```
@@ -220,8 +217,8 @@ layout, engine, style, shrink policy, page geometry, paper size, line spacing, f
 switches, disabled lookups and all solver parameters. Use that snapshot:
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
-  --config oldmadinafont/output/mushaf.settings.json \
+build/digitalkhatt/digitalkhatt_generate_mushaf \
+  --config ../oldmadinafont/output/mushaf.settings.json \
   --force --report --output mushaf.pdf
 ```
 
@@ -582,8 +579,8 @@ The final placement audit is also off by default. Enable **Include placement aud
 `--no-placement-audit` overrides a saved preference.
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
-  --config oldmadinafont/output/mushaf.settings.json \
+build/digitalkhatt/digitalkhatt_generate_mushaf \
+  --config ../oldmadinafont/output/mushaf.settings.json \
   --report --no-report-generic-gap --min-severity 10 \
   --report-limit 200 --report-sort severity --output mushaf.pdf
 ```
@@ -862,6 +859,6 @@ still produce configuration errors.
 Summarize and validate a completed CSV:
 
 ```sh
-python3 visualmetafont/lib/digitalkhatt/tools/summarize_mushaf_report.py \
+python3 engine/tools/summarize_mushaf_report.py \
   mushaf_violations.csv --output mushaf.audit.json
 ```

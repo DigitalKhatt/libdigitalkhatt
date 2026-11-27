@@ -12,7 +12,7 @@ Python's standard library is sufficient. The HTML is self-contained and works
 offline without a server.
 
 ```sh
-python3 visualmetafont/lib/digitalkhatt/tools/compare_placements.py \
+python3 engine/tools/compare_placements.py \
   --before-executable /absolute/baseline/digitalkhatt_generate_mushaf \
   --after-executable /absolute/current/digitalkhatt_generate_mushaf \
   --config /absolute/settings.json \
