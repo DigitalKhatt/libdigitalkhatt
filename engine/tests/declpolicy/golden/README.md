@@ -31,7 +31,7 @@ Check the current build against the baseline:
 
 ```bash
 digitalkhatt_compare_mushaf_shaping --check-snapshot \
-    visualmetafont/lib/digitalkhatt/tests/declpolicy/golden/decl-policy.snapshot \
+    libdigitalkhatt/engine/tests/declpolicy/golden/decl-policy.snapshot \
     --fail-on-difference \
     oldmadinafont/oldmadina.mp oldmadinafont/output/oldmadina.otf
 ```
@@ -49,7 +49,7 @@ Re-record after an intended change, and review the diff:
 
 ```bash
 digitalkhatt_compare_mushaf_shaping --snapshot \
-    visualmetafont/lib/digitalkhatt/tests/declpolicy/golden/decl-policy.snapshot \
+    libdigitalkhatt/engine/tests/declpolicy/golden/decl-policy.snapshot \
     oldmadinafont/oldmadina.mp oldmadinafont/output/oldmadina.otf
 ```
 
