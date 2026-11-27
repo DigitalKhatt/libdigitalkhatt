@@ -320,8 +320,6 @@ target_link_libraries(digitalkhatt_layout_export PUBLIC digitalkhatt::otlayout)
 
 if(NOT EMSCRIPTEN)
   include(cmake/Package.cmake)
-  find_library(DIGITALKHATT_SQLITE3_LIBRARY NAMES sqlite3 REQUIRED)
-
 
   add_library(digitalkhatt_pdf src/pdf/ViolationReportWriter.cpp src/pdf/ViolationReportWeb.cpp src/pdf/MushafPdfWriter.cpp)
   add_library(digitalkhatt::pdf ALIAS digitalkhatt_pdf)
@@ -329,14 +327,6 @@ if(NOT EMSCRIPTEN)
   target_compile_features(digitalkhatt_pdf PUBLIC cxx_std_20)
   target_link_libraries(digitalkhatt_pdf PUBLIC digitalkhatt::otlayout PDFHummus::PDFWriter)
 
-  add_executable(digitalkhatt_generate_mushaf tools/generate_mushaf.cpp)
-  target_link_libraries(digitalkhatt_generate_mushaf PRIVATE digitalkhatt::pdf digitalkhatt_layout_export ${DIGITALKHATT_SQLITE3_LIBRARY})
-  target_compile_definitions(digitalkhatt_generate_mushaf PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
-    DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
-    DIGITALKHATT_PDF_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}"
-    DIGITALKHATT_LAYOUT_LIBRARY="$<TARGET_FILE:digitalkhatt_otlayout>"
-  )
   if(BUILD_TESTING)
     add_executable(digitalkhatt_test_mushaf_layout tests/layout/MushafLayoutTest.cpp)
     target_link_libraries(digitalkhatt_test_mushaf_layout PRIVATE digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
@@ -346,10 +336,6 @@ if(NOT EMSCRIPTEN)
         "${DIGITALKHATT_QURAN_DATABASE}")
     endif()
   endif()
-
-  add_executable(digitalkhatt_generate_opentype
-    src/otlayout/tools/generate_opentype.cpp
-  )
 
   add_executable(digitalkhatt_test_singlepos_functions tests/otlayout/SinglePosFunctionTest.cpp)
   target_link_libraries(digitalkhatt_test_singlepos_functions PRIVATE digitalkhatt::otlayout)
@@ -384,43 +370,10 @@ if(NOT EMSCRIPTEN)
     add_test(NAME digitalkhatt.singlepos_functions COMMAND digitalkhatt_test_singlepos_functions
       "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
   endif()
-  target_compile_features(digitalkhatt_generate_opentype PRIVATE cxx_std_20)
-  target_link_libraries(digitalkhatt_generate_opentype
-    PRIVATE digitalkhatt::otlayout
-  )
-  target_compile_definitions(digitalkhatt_generate_opentype PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
-  )
-
-  add_executable(digitalkhatt_compare_mushaf_shaping
-    src/otlayout/tools/compare_mushaf_shaping.cpp
-  )
-  target_compile_features(digitalkhatt_compare_mushaf_shaping PRIVATE cxx_std_20)
-  target_link_libraries(digitalkhatt_compare_mushaf_shaping
-    PRIVATE digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY}
-  )
-  # The probes drive the justification internals directly, so the tool sees
-  # src/justify the way the library's own translation units do.
-  target_include_directories(digitalkhatt_compare_mushaf_shaping PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/justify
-  )
-  target_compile_definitions(digitalkhatt_compare_mushaf_shaping PRIVATE
-    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
-    DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
-  )
 endif()
 
 if(BUILD_TESTING AND NOT EMSCRIPTEN)
   add_executable(digitalkhatt_test_glyph_sources tests/project/GlyphSourcesTest.cpp)
   target_link_libraries(digitalkhatt_test_glyph_sources PRIVATE digitalkhatt::otlayout)
   add_test(NAME digitalkhatt.glyph_sources COMMAND digitalkhatt_test_glyph_sources)
-  find_package(Python3 COMPONENTS Interpreter QUIET)
-  if(Python3_Interpreter_FOUND AND TARGET digitalkhatt_generate_mushaf AND
-      DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
-    add_test(NAME digitalkhatt.cli_glyph_sources COMMAND "${Python3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/project/cli_glyph_sources.py"
-      --exporter "$<TARGET_FILE:digitalkhatt_generate_opentype>"
-      --mushaf "$<TARGET_FILE:digitalkhatt_generate_mushaf>"
-      --font "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
-  endif()
 endif()

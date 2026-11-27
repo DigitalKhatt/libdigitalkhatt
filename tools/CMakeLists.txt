@@ -1,0 +1,67 @@
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+add_executable(digitalkhatt_generate_mushaf generate_mushaf.cpp)
+target_link_libraries(digitalkhatt_generate_mushaf PRIVATE
+  digitalkhatt::pdf digitalkhatt_layout_export ${DIGITALKHATT_SQLITE3_LIBRARY})
+target_compile_definitions(digitalkhatt_generate_mushaf PRIVATE
+  DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+  DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
+  DIGITALKHATT_PDF_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}"
+  DIGITALKHATT_LAYOUT_LIBRARY="$<TARGET_FILE:digitalkhatt_otlayout>"
+)
+
+add_executable(digitalkhatt_generate_opentype generate_opentype.cpp)
+target_link_libraries(digitalkhatt_generate_opentype PRIVATE digitalkhatt::otlayout)
+target_compile_definitions(digitalkhatt_generate_opentype PRIVATE
+  DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+)
+
+add_executable(digitalkhatt_compare_mushaf_shaping compare_mushaf_shaping.cpp)
+target_link_libraries(digitalkhatt_compare_mushaf_shaping PRIVATE
+  digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
+# The probes drive the justification internals directly.
+target_include_directories(digitalkhatt_compare_mushaf_shaping PRIVATE
+  "${PROJECT_SOURCE_DIR}/engine/src/justify")
+target_compile_definitions(digitalkhatt_compare_mushaf_shaping PRIVATE
+  DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+  DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
+)
+
+add_executable(digitalkhatt_compare_extreme_lines compare_extreme_lines.cpp)
+target_link_libraries(digitalkhatt_compare_extreme_lines PRIVATE
+  digitalkhatt::otlayout PDFHummus::PDFWriter ${DIGITALKHATT_SQLITE3_LIBRARY})
+target_compile_definitions(digitalkhatt_compare_extreme_lines PRIVATE
+  HB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR
+  DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+  DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
+)
+
+if(DIGITALKHATT_BUILD_QT_TOOLS)
+  find_package(Qt5 COMPONENTS Core Gui Svg REQUIRED)
+  add_executable(digitalkhatt_compare_layout_rendering compare_layout_rendering.cpp)
+  target_link_libraries(digitalkhatt_compare_layout_rendering PRIVATE
+    digitalkhatt::otlayout Qt5::Core Qt5::Gui Qt5::Svg)
+  target_compile_definitions(digitalkhatt_compare_layout_rendering PRIVATE
+    QT_NO_KEYWORDS
+    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
+  )
+endif()
+
+if(BUILD_TESTING)
+  add_test(NAME digitalkhatt.comparison_geometry
+    COMMAND digitalkhatt_compare_extreme_lines --self-test)
+  if(TARGET digitalkhatt_compare_layout_rendering)
+    add_test(NAME digitalkhatt.layout_rendering_measurements
+      COMMAND digitalkhatt_compare_layout_rendering --self-test)
+  endif()
+  if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME digitalkhatt.cli_glyph_sources COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/engine/tests/project/cli_glyph_sources.py"
+        --exporter "$<TARGET_FILE:digitalkhatt_generate_opentype>"
+        --mushaf "$<TARGET_FILE:digitalkhatt_generate_mushaf>"
+        --font "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
+    endif()
+  endif()
+endif()

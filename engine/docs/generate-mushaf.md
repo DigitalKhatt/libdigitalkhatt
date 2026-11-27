@@ -22,7 +22,7 @@ and feature and parameter files. [Engine build and font plugin instructions](../
 ## Generate a PDF
 
 ```sh
-build/digitalkhatt/digitalkhatt_generate_mushaf \
+build/tools/digitalkhatt_generate_mushaf \
   ../oldmadinafont/oldmadina.mp --output mushaf.pdf
 ```
 
@@ -203,7 +203,7 @@ adjusted spacing when Force is enabled; No Style still leaves any remaining
 overflow unscaled.
 
 ```sh
-build/digitalkhatt/digitalkhatt_generate_mushaf \
+build/tools/digitalkhatt_generate_mushaf \
   ../oldmadinafont/oldmadina.mp --layout qpc_v1_layout \
   --justifier decl-policy --style font-size-xscale --shrink standard \
   --line-spacing 1683 --tajweed --force --report --output mushaf.pdf
@@ -217,7 +217,7 @@ layout, engine, style, shrink policy, page geometry, paper size, line spacing, f
 switches, disabled lookups and all solver parameters. Use that snapshot:
 
 ```sh
-build/digitalkhatt/digitalkhatt_generate_mushaf \
+build/tools/digitalkhatt_generate_mushaf \
   --config ../oldmadinafont/output/mushaf.settings.json \
   --force --report --output mushaf.pdf
 ```
@@ -575,7 +575,7 @@ The final placement audit is also off by default. Enable **Include placement aud
 `--no-placement-audit` overrides a saved preference.
 
 ```sh
-build/digitalkhatt/digitalkhatt_generate_mushaf \
+build/tools/digitalkhatt_generate_mushaf \
   --config ../oldmadinafont/output/mushaf.settings.json \
   --report --no-report-generic-gap --min-severity 10 \
   --report-limit 200 --report-sort severity --output mushaf.pdf
@@ -855,6 +855,6 @@ still produce configuration errors.
 Summarize and validate a completed CSV:
 
 ```sh
-python3 engine/tools/summarize_mushaf_report.py \
+python3 tools/summarize_mushaf_report.py \
   mushaf_violations.csv --output mushaf.audit.json
 ```

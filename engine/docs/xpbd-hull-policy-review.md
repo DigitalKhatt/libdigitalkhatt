@@ -108,7 +108,7 @@ the actual current adapter.
 ## Reproduction
 
 ```sh
-build/mushaf-cli/visualmetafont/lib/digitalkhatt/digitalkhatt_generate_mushaf \
+build/mushaf-cli/visualmetafont/lib/tools/digitalkhatt_generate_mushaf \
   --config output/pdf/xpbd-corpus/hull-policy/mushaf.settings.json \
   --output mushaf.pdf
 ```
