@@ -10,7 +10,6 @@
 #include <vector>
 
 extern "C" {
-#include "w2c/config.h"
 #include "AddedFiles/newmp.h"
 #include "mplib.h"
 #include "mplibps.h"

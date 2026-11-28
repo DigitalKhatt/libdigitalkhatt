@@ -1,4 +1,5 @@
 #include "MPFont.h"
+#include "mp_file_access.h"
 
 #include <cstdio>
 #include <cmath>
@@ -6,14 +7,13 @@
 #include <cstring>
 
 #include <stdexcept>
-#include <unistd.h>
 
 void MPFont::shipoutBackend(MP mp, void* edge) {
   static_cast<MPFont*>(mp->userdata)->shipout(edge);
 }
 
 char* MPFont::findFile(MP, const char* name, const char* mode, int type) {
-  if (mode[0] != 'r' || !access(name, R_OK) || type) return mp_strdup(name);
+  if (mode[0] != 'r' || mp_file_readable(name) || type) return mp_strdup(name);
   return nullptr;
 }
 

@@ -1,7 +1,6 @@
 /*2:*/
 #line 43 "../../../source/texk/web2c/mplibdir/tfmin.w"
 
-#include <w2c/config.h> 
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 

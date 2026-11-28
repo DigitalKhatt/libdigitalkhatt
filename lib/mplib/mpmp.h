@@ -7,34 +7,10 @@
 #include "mplib.h"
 #include <setjmp.h> 
 typedef struct psout_data_struct*psout_data;
-typedef struct svgout_data_struct*svgout_data;
-typedef struct pngout_data_struct*pngout_data;
-#ifndef HAVE_BOOLEAN
-//VMF typedef int boolean;
-#endif
-#line 125 "../../../source/texk/web2c/mplibdir/mp.w"
 
-#ifndef INTEGER_TYPE
-typedef int integer;
+/* The bundled MPLib uses long for integer fields and callbacks. */
+typedef long integer;
 #define MPOST_ABS abs
-#else
-#line 130 "../../../source/texk/web2c/mplibdir/mp.w"
-
-#if INTEGER_MAX == LONG_MAX 
-#ifdef HAVE_LABS
-#define MPOST_ABS labs
-#else
-#line 135 "../../../source/texk/web2c/mplibdir/mp.w"
-#define MPOST_ABS abs
-#endif
-#line 137 "../../../source/texk/web2c/mplibdir/mp.w"
-#else
-#line 138 "../../../source/texk/web2c/mplibdir/mp.w"
-#define MPOST_ABS abs
-#endif 
-#line 140 "../../../source/texk/web2c/mplibdir/mp.w"
-#endif 
-#line 141 "../../../source/texk/web2c/mplibdir/mp.w"
 
 
 /*171:*/
@@ -1257,8 +1233,8 @@ mp_node last_pending;
 #line 35351 "../../../source/texk/web2c/mplibdir/mp.w"
 
 psout_data ps;
-svgout_data svg;
-pngout_data png;
+/* Preserve the offset of mem_file for existing font modules. */
+void *reserved_output_backends[2];
 
 /*:1277*//*1280:*/
 #line 35378 "../../../source/texk/web2c/mplibdir/mp.w"

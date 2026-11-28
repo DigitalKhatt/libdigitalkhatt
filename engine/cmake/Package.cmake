@@ -7,6 +7,7 @@ install(TARGETS ${otlayout_targets} EXPORT digitalkhatt_otlayoutTargets
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/digitalkhatt")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/../../LICENSE"
+  "${CMAKE_CURRENT_LIST_DIR}/../../MPLib-NOTICES.txt"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/libdigitalkhatt")
 install(DIRECTORY "${DIGITALKHATT_ENGINE_RESOURCES}/metafont" "${DIGITALKHATT_ENGINE_RESOURCES}/fonts"
   "${DIGITALKHATT_ENGINE_RESOURCES}/images" DESTINATION "${CMAKE_INSTALL_DATADIR}/digitalkhatt")
@@ -21,7 +22,9 @@ install(FILES "${FLEX_INCLUDE_DIR}/FlexLexer.h" DESTINATION "${otlayout_install_
 
 get_target_property(mplib_source_dir mplib SOURCE_DIR)
 install(DIRECTORY "${mplib_source_dir}/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/digitalkhatt/mplib"
-  FILES_MATCHING PATTERN "*.h")
+  FILES_MATCHING PATTERN "*.h"
+  PATTERN "w2c" EXCLUDE
+  PATTERN "mp_file_access.h" EXCLUDE)
 get_target_property(harfbuzz_source_dir harfbuzz SOURCE_DIR)
 file(GLOB harfbuzz_headers CONFIGURE_DEPENDS "${harfbuzz_source_dir}/harfbuzz/src/hb*.h")
 install(FILES ${harfbuzz_headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/digitalkhatt/harfbuzz")

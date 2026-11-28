@@ -1,15 +1,12 @@
 /*2:*/
 #line 17 "../../../source/texk/web2c/mplibdir/mpstrings.w"
 
-#include <w2c/config.h> 
+#include <stdbool.h>
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 
 #include <stdarg.h> 
 #include <assert.h> 
-#ifdef HAVE_UNISTD_H
-#  include <unistd.h>            
-#endif
 #line 27 "../../../source/texk/web2c/mplibdir/mpstrings.w"
 #include <time.h>                
 #include "mpstrings.h"          

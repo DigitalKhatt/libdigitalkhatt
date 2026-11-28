@@ -28,7 +28,7 @@ Configure with `-DDIGITALKHATT_BUILD_QT_TOOLS=ON` to build the layout rendering 
 
 ## Browser runtime
 
-The Emscripten build produces `digitalkhattwasm.js` and `digitalkhattwasm.wasm` in `build-wasm/wasm/`. Build them directly from this checkout.
+The Emscripten build produces `digitalkhattwasm.js` and `digitalkhattwasm.wasm` in `build-wasm/wasm/`. Include the license and MPLib notices from that directory when distributing the binaries. [Engine license](LICENSE) · [MPLib notices](MPLib-NOTICES.txt)
 
 ```sh
 emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -37,4 +37,6 @@ cmake --build build-wasm --target digitalkhattwasm
 
 Supply font side modules built with the same Emscripten toolchain. To link a known set at startup, pass their absolute paths as a semicolon-separated list in `-DDIGITALKHATTWASM_FONT_MODULES=...`. With the list empty, the main module exports symbols for plugins supplied at runtime. The DigitalKhatt workspace's Emscripten presets build the three Mushaf font plugins and stage the complete bundle for `digitalkhatt-js`.
 
-DigitalKhatt is sponsored by Tarteel. [Tarteel](https://www.tarteel.ai/)
+This project is sponsored by [@tarteelAI](https://github.com/TarteelAI).
+
+[![TarteelAI](https://assets-global.website-files.com/6167e862f6dfba5084eb5554/61680717c50ec79defcdb062_logo-group.svg "TarteelAI")](https://www.tarteel.ai/)

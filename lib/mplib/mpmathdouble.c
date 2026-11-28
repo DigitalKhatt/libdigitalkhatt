@@ -1,7 +1,9 @@
 /*1:*/
 #line 22 "../../../source/texk/web2c/mplibdir/mpmathdouble.w"
 
-#include <w2c/config.h> 
+#include <errno.h>
+#include <float.h>
+#include <stdbool.h>
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 
