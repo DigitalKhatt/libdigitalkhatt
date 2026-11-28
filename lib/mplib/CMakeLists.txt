@@ -45,7 +45,6 @@ set(Source_Files
     mpmathdecimal.c
     mpmathdouble.c
     mpstrings.c
-    #mpxout.c
     #pngout.c
     psout.c
     svgout.c
