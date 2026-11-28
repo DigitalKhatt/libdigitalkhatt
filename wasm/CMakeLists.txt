@@ -5,6 +5,9 @@ if(NOT EMSCRIPTEN)
   message(FATAL_ERROR "Configure digitalkhattwasm with the Emscripten toolchain.")
 endif()
 
+configure_file(../LICENSE LICENSE COPYONLY)
+configure_file(../MPLib-NOTICES.txt MPLib-NOTICES.txt COPYONLY)
+
 add_executable(digitalkhattwasm src/digitalkhattwasm.cpp)
 if(NOT TARGET digitalkhatt::otlayout)
   add_subdirectory(.. libdigitalkhatt)

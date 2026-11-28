@@ -1,7 +1,6 @@
 /*1:*/
 #line 57 "../../../source/texk/web2c/mplibdir/psout.w"
 
-#include <w2c/config.h> 
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 
@@ -1674,7 +1673,7 @@ while(mp_isdigit(*r))
 r++;
 }
 if(fm->ps_name==NULL)
-fm->ps_name= xstrdup(fm->tfm_name);
+fm->ps_name= strdup(fm->tfm_name);
 while(1){
 skip(r,' ');
 switch(*r){

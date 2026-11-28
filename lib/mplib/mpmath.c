@@ -1,7 +1,8 @@
 /*1:*/
 #line 21 "../../../source/texk/web2c/mplibdir/mpmath.w"
 
-#include <w2c/config.h> 
+#include <assert.h>
+#include <stdbool.h>
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 

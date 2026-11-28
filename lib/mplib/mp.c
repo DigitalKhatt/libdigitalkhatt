@@ -2,21 +2,17 @@
 // #line 155 "../../../source/texk/web2c/mplibdir/mp.w"
 
 // #line 178 "../../../source/texk/web2c/mplibdir/mp.w"
-#define KPATHSEA_DEBUG_H 1
-#include <w2c/config.h> 
+#include "mp_file_access.h"
+#include <errno.h>
 #include <stdio.h> 
 #include <stdlib.h> 
 #include <string.h> 
 #include <stdarg.h> 
 #include <assert.h> 
 #include <math.h> 
-#ifdef HAVE_UNISTD_H
-#  include <unistd.h>            
-#endif
 // #line 189 "../../../source/texk/web2c/mplibdir/mp.w"
 #include <time.h>                
 //VMF #include <zlib.h>                
-//VMF #include <png.h>                 
 
 
 
@@ -57,8 +53,6 @@ boolean is_dxdy, is_dxindyin;
 /*:5*//*6:*/
 // #line 232 "../../../source/texk/web2c/mplibdir/mp.w"
 
-extern const char* COMPILED_CAIRO_VERSION_STRING;
-extern const char* cairo_version_string(void);
 extern const char* COMPILED_MPFR_VERSION_STRING;
 extern const char* mpfr_get_version(void);
 extern const char* COMPILED_MPFI_VERSION_STRING;
@@ -69,16 +63,6 @@ extern int COMPILED__GNU_MP_VERSION;
 extern int COMPILED__GNU_MP_VERSION_MINOR;
 extern int COMPILED__GNU_MP_VERSION_PATCHLEVEL;
 extern const char* const COMPILED_gmp_version;
-extern const char* COMPILED_PIXMAN_VERSION_STRING;
-extern const char* pixman_version_string(void);
-extern void mp_png_backend_initialize(MP mp);
-extern void mp_png_backend_free(MP mp);
-extern int mp_png_gr_ship_out(void* hh, const char* options, int standalone);
-extern int mp_png_ship_out(void* hh, const char* options);
-extern void mp_svg_backend_initialize(MP mp);
-extern void mp_svg_backend_free(MP mp);
-extern int mp_svg_ship_out(mp_edge_object* hh, int prologues);
-extern int mp_svg_gr_ship_out(mp_edge_object* hh, int prologues, int standalone);
 
 /*:6*//*7:*/
 // #line 256 "../../../source/texk/web2c/mplibdir/mp.w"
@@ -2948,8 +2932,6 @@ static void mp_free(MP mp) {
   // #line 35361 "../../../source/texk/web2c/mplibdir/mp.w"
 
   mp_ps_backend_free(mp);
-  mp_svg_backend_free(mp);
-  //VMF mp_png_backend_free(mp);
 
 
   /*:1279*//*1288:*/
@@ -3651,8 +3633,6 @@ MP mp_initialize(MP_options* opt) {
   // #line 35356 "../../../source/texk/web2c/mplibdir/mp.w"
 
   mp_ps_backend_initialize(mp);
-  mp_svg_backend_initialize(mp);
-  //VMF mp_png_backend_initialize(mp);
 
   /*:1278*/
   // #line 681 "../../../source/texk/web2c/mplibdir/mp.w"
@@ -3858,7 +3838,7 @@ void* mp_userdata(MP mp) {
 static char* mp_find_file(MP mp, const char* fname, const char* fmode,
   int ftype) {
   (void)mp;
-  if (fmode[0] != 'r' || (!access(fname, R_OK)) || ftype) {
+  if (fmode[0] != 'r' || mp_file_readable(fname) || ftype) {
     return mp_strdup(fname);
   }
   return NULL;
@@ -3895,7 +3875,7 @@ void* mp_open_file(MP mp, const char* fname, const char* fmode, int ftype) {
   else if (ftype == mp_filetype_error) {
     return stderr;
   }
-  else if (fname != NULL && (fmode[0] != 'r' || (!access(fname, R_OK)))) {
+  else if (fname != NULL && (fmode[0] != 'r' || mp_file_readable(fname))) {
     return(void*)fopen(fname, realmode);
   }
   return NULL;
@@ -5246,8 +5226,9 @@ static void mp_fix_date_and_time(MP mp) {
     errno = 0;
     epoch = strtoull(source_date_epoch, &endptr, 10);
     if (*endptr != '\0' || errno != 0) {
-      FATAL1("invalid epoch-seconds-timezone value for environment variable $SOURCE_DATE_EPOCH: %s",
-        source_date_epoch);
+      fprintf(stderr, "fatal: invalid epoch-seconds-timezone value for environment variable $SOURCE_DATE_EPOCH: %s.\n",
+              source_date_epoch);
+      exit(EXIT_FAILURE);
     }
 
 #if defined(_MSC_VER)
@@ -27180,9 +27161,6 @@ char* mp_metapost_version(void) {
 }
 void mp_show_library_versions(void) {
   /*VMF
-fprintf(stdout,"Compiled with cairo %s; using %s\n",COMPILED_CAIRO_VERSION_STRING,cairo_version_string());
-fprintf(stdout,"Compiled with pixman %s; using %s\n",COMPILED_PIXMAN_VERSION_STRING,pixman_version_string());
-//VMF fprintf(stdout,"Compiled with libpng %s; using %s\n",PNG_LIBPNG_VER_STRING,png_libpng_ver);
 //VMF fprintf(stdout,"Compiled with zlib %s; using %s\n",ZLIB_VERSION,zlibVersion());
 fprintf(stdout,"Compiled with mpfr %s; using %s\n",COMPILED_MPFR_VERSION_STRING,mpfr_get_version());
 fprintf(stdout,"Compiled with mpfi %s; using %s\n",COMPILED_MPFI_VERSION_STRING,mpfi_get_version());
@@ -30090,25 +30068,19 @@ void mp_ship_out(MP mp, mp_node h) {
 // #line 35319 "../../../source/texk/web2c/mplibdir/mp.w"
 
 void mp_shipout_backend(MP mp, void* voidh) {
-  char* s;
-  mp_edge_object* hh;
-  mp_edge_header_node h = (mp_edge_header_node)voidh;
-  hh = mp_gr_export(mp, h);
-  s = NULL;
-  if (internal_string(mp_output_format) != NULL)
-    s = mp_str(mp, internal_string(mp_output_format));
-  if (s && strcmp(s, "svg") == 0) {
-    (void)mp_svg_gr_ship_out(hh,
-      (number_to_scaled(internal_value(mp_prologues)) / 65536), false);
+  mp_string format = internal_string(mp_output_format);
+  const char* format_name = format ? mp_str(mp, format) : NULL;
+  if (format_name && (strcmp(format_name, "svg") == 0 || strcmp(format_name, "png") == 0)) {
+    char message[64];
+    mp_snprintf(message, sizeof(message), "Unsupported MPLib output format \"%s\"", format_name);
+    mp_error(mp, message, NULL, false);
+    return;
   }
-  else if (s && strcmp(s, "png") == 0) {
-    //VMF (void)mp_png_gr_ship_out(hh,(const char*)((internal_string(mp_output_format_options))->str),false);
-  }
-  else {
-    (void)mp_gr_ship_out(hh,
-      (number_to_scaled(internal_value(mp_prologues)) / 65536),
-      (number_to_scaled(internal_value(mp_procset)) / 65536), false);
-  }
+
+  mp_edge_object* hh = mp_gr_export(mp, (mp_edge_header_node)voidh);
+  (void)mp_gr_ship_out(hh,
+    (number_to_scaled(internal_value(mp_prologues)) / 65536),
+    (number_to_scaled(internal_value(mp_procset)) / 65536), false);
   mp_gr_toss_objects(hh);
 }
 

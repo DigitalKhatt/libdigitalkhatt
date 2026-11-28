@@ -16,21 +16,16 @@ set(Header_Files
     decNumber.h
     decNumberLocal.h
     mplib.h
-    mplibpng.h
+    mp_file_access.h
     mplibps.h
-    mplibsvg.h
     mpmath.h
     mpmathbinary.h
     mpmathdecimal.h
     mpmathdouble.h
     mpmp.h
-    mppngout.h
     mppsout.h
     mpstrings.h
-    mpsvgout.h
     mpxout.h
-    w2c/c-auto.h
-    w2c/config.h
 )
 
 source_group("Header Files" FILES ${Header_Files})
@@ -45,9 +40,7 @@ set(Source_Files
     mpmathdecimal.c
     mpmathdouble.c
     mpstrings.c
-    #pngout.c
     psout.c
-    svgout.c
     tfmin.c
 )
 

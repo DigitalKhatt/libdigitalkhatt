@@ -5,10 +5,8 @@
 #define MPSTRINGS_H 1
 #include "mplib.h"
 #include "mplibps.h"            
-#include "mplibsvg.h"           
 #include "mpmp.h"               
 #include "mppsout.h"            
-#include "mpsvgout.h"           
 #include "mpmath.h"             
 /*4:*/
 #line 47 "../../../source/texk/web2c/mplibdir/mpstrings.w"
