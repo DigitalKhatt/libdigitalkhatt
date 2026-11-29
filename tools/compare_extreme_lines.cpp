@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -40,6 +41,9 @@
 #include "Layout/OtLayout.h"
 #include "Layout/PlacementPipeline.h"
 #include "MPFont.h"
+#include "Layout/MushafLayout.h"
+#include "MedinaArtwork.h"
+#include "MushafCorpus.h"
 #include "qurantext/quran.h"
 
 namespace fs = std::filesystem;
@@ -593,18 +597,18 @@ class SegmentationRepository {
 
 class TemporaryDirectory {
  public:
-  TemporaryDirectory() {
+  explicit TemporaryDirectory(const fs::path& parent = fs::temp_directory_path()) {
     const auto stamp = std::chrono::high_resolution_clock::now()
                            .time_since_epoch()
                            .count();
     for (int attempt = 0; attempt < 100; ++attempt) {
-      path_ = fs::temp_directory_path() /
+      path_ = parent /
               ("digitalkhatt-segments-" + std::to_string(stamp) + "-" +
                std::to_string(attempt));
       std::error_code error;
       if (fs::create_directory(path_, error)) return;
     }
-    throw std::runtime_error("Could not create segmented-image cache");
+    throw std::runtime_error("Could not create temporary directory in " + parent.string());
   }
   ~TemporaryDirectory() {
     std::error_code error;
@@ -2062,6 +2066,7 @@ void renderPolicyDifferencePdf(const fs::path& path, OtLayout& layout,
 void usage(const char* program) {
   std::cerr << "Usage: " << program
             << " [options] oldmadina.mp [QPC_FONT_DIR]\n"
+            << "       " << program << " madina-v4 --catalog catalog.sqlite -o proof.pdf [--count N] [--pages A-B] [--features FILE] [--audit-axes | --verify-fit] madina.mp\n"
                "Rank natural DigitalKhatt line widths without justification, write "
                "underfull/overfull CSV files, then compare the most extreme justified "
                "lines with QPC references or segmented scan words in a PDF.\n\n"
@@ -2156,13 +2161,367 @@ void testComparisonGeometry() {
   line.xstartposition = 300 * unit;
   line.desiredLineWidth = 15800 * unit;
   require(adaptiveTargetDescription(line, geometry).find("900.0/900.0") != std::string::npos);
-  std::cout << "Comparison page geometry, target labels and adaptive guide coordinates passed\n";
+  medina_artwork::Line art;
+  art.words = {{"word", "", u"أَمْ", 2, 4}, {"number", "", u"٢", 0, 1}};
+  require(medina_artwork::alignment(u"أم ٢", &art) == "missing");
+  art.hasBaseline = true;
+  const TextString corpusWord = u"ا\u034F\u0654َمْ";
+  require(medina_artwork::alignment(corpusWord + u" ۝٢", &art) == "base-words");
+  require(medina_artwork::alignment(u"أ م ٢", &art) == "word-boundary");
+  require(medina_artwork::alignment(u"أم ٣", &art) == "line-text");
+  require(medina_artwork::sameLexicalWord(corpusWord, art.words.front()));
+  require(!medina_artwork::sameLexicalWord(u"۝٢", art.words.back()));
+  std::cout << "Comparison geometry and Medina artwork alignment passed\n";
+}
+
+struct MedinaComparison {
+  int page, number;
+  LineLayoutInfo natural, standard;
+};
+
+struct MedinaAxisUsage {
+  size_t negative = 0, outside = 0;
+  double lowestLeft = 0, lowestRight = 0;
+  int firstPage = 0, firstLine = 0;
+};
+
+// Read the coordinates requested by shaping, before outline generation can
+// clamp a coordinate or return the neutral outline of a non-expandable glyph.
+void auditMedinaAxes(OtLayout& layout, const LineLayoutInfo& line, int page, int number,
+                     std::map<std::string, MedinaAxisUsage>& usage) {
+  for (const auto& position : line.glyphs) {
+    const auto instance = layout.resolveGlyphInstance(position.codepoint);
+    const auto& name = instance.sourceGlyph->name;
+    auto parameters = position.parameters + instance.parameters;
+    const double left = parameters.lefttatweel, right = parameters.righttatweel;
+    if (left >= 0 && right >= 0) continue;
+    auto& row = usage[name];
+    ++row.negative;
+    row.lowestLeft = std::min(row.lowestLeft, left);
+    row.lowestRight = std::min(row.lowestRight, right);
+    const auto found = layout.expandableGlyphs.find(name);
+    const auto limits = found == layout.expandableGlyphs.end() ? ValueLimits{} : found->second;
+    if (left < limits.minLeft - 1e-8 || right < limits.minRight - 1e-8) {
+      if (row.outside++ == 0) { row.firstPage = page; row.firstLine = number; }
+    }
+  }
+}
+
+void writeMedinaWords(std::ostream& csv, OtLayout& layout, const LineLayoutInfo& shaped,
+                      const TextString& text, const medina_artwork::Line& art, double unitsPerPixel) {
+  const auto words = splitWords(text);
+  if (words.size() != art.words.size()) return;
+  std::vector<int> wordAt(text.size(), -1);
+  int word = -1;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == u' ') continue;
+    if (i == 0 || text[i - 1] == u' ') ++word;
+    wordAt[i] = word;
+  }
+  struct WordInk {
+    double left = std::numeric_limits<double>::infinity();
+    double right = -std::numeric_limits<double>::infinity();
+    std::string bases;
+    bool matched = false;
+  };
+  std::vector<WordInk> ink(words.size());
+  double pen = 0;
+  for (const auto& pos : shaped.glyphs) {
+    pen -= pos.x_advance;
+    const int index = wordAt.at(pos.cluster);
+    if (index < 0) continue;
+    const auto* glyph = layout.getGlyph(pos);
+    if (!glyph || glyph->bbox.urx <= glyph->bbox.llx || glyph->bbox.ury <= glyph->bbox.lly) continue;
+    auto& box = ink[index];
+    box.left = std::min(box.left, pen + pos.x_offset + glyph->bbox.llx);
+    box.right = std::max(box.right, pen + pos.x_offset + glyph->bbox.urx);
+    const auto cls = layout.glyphGlobalClasses.find(pos.codepoint);
+    if (cls == layout.glyphGlobalClasses.end() || cls->second != OtLayout::MarkGlyph) {
+      auto* source = layout.getGlyph(glyph->sourceGlyphCode.value_or(pos.codepoint));
+      if (!box.bases.empty()) box.bases += ' ';
+      box.bases += source ? source->name : glyph->name;
+    }
+  }
+  for (size_t i = 0; i < words.size(); ++i)
+    ink[i].matched = ink[i].right > ink[i].left && medina_artwork::sameLexicalWord(words[i], art.words[i]);
+  for (size_t i = 0; i < words.size(); ++i) {
+    if (!ink[i].matched) continue;
+    const auto& ref = art.words[i];
+    const double width = ink[i].right - ink[i].left;
+    const double artWidth = (ref.right - ref.left) * unitsPerPixel;
+    std::optional<double> fontGap, artGap;
+    if (i + 1 < words.size() && ink[i + 1].matched) {
+      fontGap = ink[i].left - ink[i + 1].right;
+      artGap = (ref.left - art.words[i + 1].right) * unitsPerPixel;
+    }
+    writeCsvRow(csv, {ref.id, ref.utf8, fixedNumber(width), fixedNumber(artWidth), fixedNumber(width - artWidth),
+                      fixedNumber(fontGap), fixedNumber(artGap), ink[i].bases});
+  }
+}
+
+// The analyzer exports absolute M/L/C paths in y-down raster coordinates.
+void drawMedinaArtwork(PageContentContext* context, const medina_artwork::Catalog& catalog,
+                       int page, int number, double right, double baseline, double scale) {
+  const auto& line = *catalog.line(page, number);
+  context->q();
+  context->cm(scale, 0, 0, -scale, right - line.right * scale, baseline + line.baseline * scale);
+  for (const auto& path : catalog.outlines(page, number)) {
+    const char* cursor = path.d.c_str();
+    std::ostringstream pdf;
+    pdf << std::fixed << std::setprecision(5);
+    if (path.fill.size() != 7 || path.fill.front() != '#') throw std::runtime_error("Unsupported artwork fill");
+    const auto rgb = std::stoul(path.fill.substr(1), nullptr, 16);
+    pdf << ((rgb >> 16) & 255) / 255. << ' ' << ((rgb >> 8) & 255) / 255. << ' ' << (rgb & 255) / 255. << " rg\n";
+    while (*cursor) {
+      const char command = *cursor++;
+      if (command != 'M' && command != 'L' && command != 'C') throw std::runtime_error("Unsupported catalog path command");
+      const int coordinates = command == 'C' ? 6 : 2;
+      for (int i = 0; i < coordinates; ++i) {
+        char* end = nullptr;
+        const double value = std::strtod(cursor, &end);
+        if (end == cursor || !std::isfinite(value)) throw std::runtime_error("Invalid catalog path coordinate");
+        cursor = end;
+        pdf << value << ' ';
+      }
+      pdf << (command == 'M' ? "m\n" : command == 'L' ? "l\n"
+                                                      : "c\n");
+      while (*cursor == ' ') ++cursor;
+    }
+    raw(context, pdf.str() + (path.fillRule == "evenodd" ? "f*\n" : "f\n"));
+  }
+  context->Q();
+}
+
+void writeMedinaProof(const fs::path& path, OtLayout& layout, const medina_artwork::Catalog& catalog,
+                      const std::vector<MedinaComparison>& lines, int target) {
+  PDFWriter writer;
+  if (writer.StartPDF(path.string(), ePDFVersion17) != eSuccess) throw std::runtime_error("Cannot create " + path.string());
+  PDFUsedFont* labelFont = nullptr;
+  for (const fs::path font : {"/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                              "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", "C:/Windows/Fonts/arial.ttf"})
+    if (fs::is_regular_file(font) && (labelFont = writer.GetFontForFile(font.string()))) break;
+  if (!labelFont) throw std::runtime_error("No label font found for artwork proof");
+  constexpr double right = 802, margin = 38;
+  double extent = target;
+  for (const auto& record : lines) {
+    const auto& art = *catalog.line(record.page, record.number);
+    extent = std::max({extent, oldMadinaInkBounds(layout, record.natural).width(),
+                       oldMadinaInkBounds(layout, record.standard).width(),
+                       (art.right - art.left) * target / catalog.ordinaryLineWidth});
+  }
+  const double scale = (right - margin - 8) / extent;
+  for (const auto& r : lines) {
+    auto* page = new PDFPage();
+    page->SetMediaBox(PDFRectangle(0, 0, 842, 595));
+    auto* context = writer.StartPageContentContext(page);
+    auto label = [&](double y, const std::string& text, double size) {
+      context->WriteText(margin, y, text, {labelFont, size, AbstractContentContext::eRGB, 0x222222});
+    };
+    auto row = [&](double y, const char* name, const LineLayoutInfo& line, double sx) {
+      label(y + 49, name, 10);
+      drawTargetGuides(context, right, y, r.standard.desiredLineWidth, scale);
+      drawOldMadinaLine(context, layout, line, right, y, scale, sx);
+    };
+    label(560, "New Madinah     Page " + std::to_string(r.page) + "   Line " + std::to_string(r.number), 18);
+    std::ostringstream metrics;
+    metrics << "Natural " << r.natural.currentLineWidth << " FU     Standard " << r.standard.currentLineWidth
+            << " FU     Target " << r.standard.desiredLineWidth << " FU     Horizontal scale "
+            << std::fixed << std::setprecision(2) << r.standard.xscale * 100 << '%';
+    label(538, metrics.str(), 11);
+    row(449, "Natural", r.natural, 1);
+    row(334, "Experimental / Standard before horizontal scaling", r.standard, 1);
+    row(219, "Experimental / Standard with final horizontal scaling", r.standard, r.standard.xscale);
+    label(153, "1441 Hafs artwork", 10);
+    drawTargetGuides(context, right, 104, r.standard.desiredLineWidth, scale);
+    drawMedinaArtwork(context, catalog, r.page, r.number, right, 104, scale * target / catalog.ordinaryLineWidth);
+    label(29, "Guides mark the native target. Artwork uses one corpus-wide scale and the catalog word bounds for right alignment.", 9);
+    writer.EndPageContentContext(context);
+    writer.WritePageReleaseAndReturnPageID(page);
+  }
+  if (writer.EndPDF() != eSuccess) throw std::runtime_error("Cannot finish " + path.string());
+}
+
+int compareMedinaV4(int argc, char** argv) {
+  fs::path database{DIGITALKHATT_QURAN_DATABASE}, resources{DIGITALKHATT_METAFONT_RESOURCES};
+  fs::path catalogFile, project, features, pdf;
+  int count = 8, first = 1, last = 604;
+  bool auditAxes = false;
+  bool verifyFit = false;
+  for (int i = 2; i < argc; ++i) {
+    const std::string arg = argv[i];
+    auto value = [&]() -> std::string {
+      if (++i == argc) throw std::runtime_error("Missing value for " + arg);
+      return argv[i];
+    };
+    if (arg == "--audit-axes")
+      auditAxes = true;
+    else if (arg == "--verify-fit")
+      verifyFit = auditAxes = true;
+    else if (arg == "--catalog")
+      catalogFile = value();
+    else if (arg == "-o" || arg == "--output")
+      pdf = value();
+    else if (arg == "--database")
+      database = value();
+    else if (arg == "--resources")
+      resources = fs::absolute(value());
+    else if (arg == "--features")
+      features = fs::absolute(value());
+    else if (arg == "--count")
+      count = parseGeometryValue(value(), arg, 0);
+    else if (arg == "--pages") {
+      const auto range = value();
+      const auto dash = range.find('-');
+      first = parseGeometryValue(range.substr(0, dash), arg);
+      last = dash == std::string::npos ? first : parseGeometryValue(range.substr(dash + 1), arg);
+    } else if (arg == "-h" || arg == "--help") {
+      usage(argv[0]);
+      return 0;
+    } else if (arg.starts_with('-') || !project.empty())
+      throw std::runtime_error("Unexpected madina-v4 argument " + arg);
+    else
+      project = fs::absolute(arg);
+  }
+  if (catalogFile.empty() || project.empty() || pdf.extension() != ".pdf" || first > last || last > 604)
+    throw std::runtime_error("madina-v4 requires --catalog FILE, --output FILE.pdf, a font project and a valid page range");
+  const std::string layoutName = "qpc_v4_layout";
+  const auto pages = mushaf_tool::loadMushafCorpus(database.string(), layoutName);
+  if (last > static_cast<int>(pages.size())) throw std::runtime_error("Page range exceeds corpus");
+  const medina_artwork::Catalog catalog(catalogFile);
+  pdf = fs::absolute(pdf);
+  fs::create_directories(pdf.parent_path());
+  const auto csvPath = rankingPath(pdf, "-lines");
+  TemporaryDirectory staging(pdf.parent_path());
+  std::ofstream csv(staging.path() / csvPath.filename());
+  if (!csv) throw std::runtime_error("Cannot create " + csvPath.string());
+  csv << "page,line,centered,target_fu,natural_fu,standard_unscaled_fu,rendered_fu,xscale,unscaled_minus_target_fu,artwork_alignment\n";
+  const auto wordsPath = rankingPath(pdf, "-words");
+  std::ofstream wordCsv(staging.path() / wordsPath.filename());
+  if (!wordCsv) throw std::runtime_error("Cannot create " + wordsPath.string());
+  wordCsv << "catalog_word,artwork_text,standard_ink_fu,artwork_ink_fu,ink_difference_fu,standard_gap_to_next_fu,artwork_gap_to_next_fu,shaped_bases\n";
+  MPFont mpFont;
+  initializeFont(mpFont, project, resources);
+  OtLayout layout(&mpFont, true, true);
+  layout.useNormAxisValues = false;
+  layout.loadLookupFile(features.empty() ? (project.parent_path() / "features.fea").string() : features.string());
+  OtLayout::EMSCALE = 1;
+  const int unit = 1 << OtLayout::SCALEBY;
+  const int target = OtLayout::TextWidth * unit;
+  std::vector<MedinaComparison> proofs;
+  std::map<std::string, MedinaAxisUsage> axisUsage;
+  size_t naturalTight = 0, compressed = 0, measured = 0;
+  size_t outside = 0, transformed = 0, widthFailures = 0;
+  for (int p = first; p <= last; ++p) {
+    const auto text = digitalkhatt::splitMushafLines(pages[p - 1]);
+    const auto inputs = digitalkhatt::mushafLineInputs(text, p, target, layoutName);
+    layout.applyJustification = false;
+    auto natural = layout.justifyPage(unit, target, inputs, p == first, true, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
+                                      {JustType::None, JustStyle::None, ShrinkType::None}, layoutName);
+    layout.applyJustification = true;
+    auto standard = layout.justifyPage(unit, target, inputs, false, true, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
+                                       {JustType::Experimental, JustStyle::XScale, ShrinkType::Standard}, layoutName);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      if (auditAxes) auditMedinaAxes(layout, standard.at(i), p, static_cast<int>(i) + 1, axisUsage);
+      if (inputs[i].lineType != LineType::Line || inputs[i].width <= 0) continue;
+      const auto& n = natural.at(i);
+      const auto& s = standard.at(i);
+      const bool centered = inputs[i].lineJustification == LineJustification::Center;
+      int number = static_cast<int>(i) + 1;
+      const auto* art = catalog.line(p, number);
+      const auto alignment = medina_artwork::alignment(inputs[i].text, art);
+      const double unscaled = s.currentLineWidth * s.fontSize;
+      csv << p << ',' << number << ',' << centered << ',' << inputs[i].width / unit << ',' << n.renderedWidth() / unit
+          << ',' << unscaled / unit << ',' << std::setprecision(12) << s.renderedWidth() / unit << ',' << s.xscale
+          << ',' << (unscaled - inputs[i].width) / unit << ',' << alignment << '\n';
+      ++measured;
+      const bool tight = n.renderedWidth() > inputs[i].width;
+      naturalTight += tight;
+      compressed += s.xscale < 1;
+      if (verifyFit) {
+        transformed += s.xscale != 1 || s.fontSize != unit;
+        int64_t advance = 0;
+        for (const auto& glyph : s.glyphs) advance += glyph.x_advance;
+        widthFailures += advance != s.currentLineWidth || s.renderedOverflow() > unit ||
+                         (tight && std::abs(advance * s.fontSize - inputs[i].width) > unit);
+      }
+      if (!centered && (s.xscale < 1 || (verifyFit && tight)) && alignment == "base-words")
+        writeMedinaWords(wordCsv, layout, s, inputs[i].text, *art, OtLayout::TextWidth / catalog.ordinaryLineWidth);
+      if (count && !centered && alignment == "base-words" && (s.xscale < 1 || n.renderedWidth() > inputs[i].width))
+        proofs.push_back({p, number, std::move(natural[i]), std::move(standard[i])});
+    }
+  }
+  csv.close();
+  wordCsv.close();
+  if (!csv || !wordCsv) throw std::runtime_error("Cannot finish Medina comparison CSVs");
+  if (auditAxes) {
+    const auto path = rankingPath(pdf, "-axes");
+    std::ofstream stream(staging.path() / path.filename());
+    stream << "glyph,min_left,min_right,lowest_requested_left,lowest_requested_right,negative_instances,outside_instances,first_page,first_line\n";
+    size_t negative = 0;
+    for (const auto& [name, row] : axisUsage) {
+      const auto found = layout.expandableGlyphs.find(name);
+      const auto bounds = found == layout.expandableGlyphs.end() ? ValueLimits{} : found->second;
+      stream << name << ',' << bounds.minLeft << ',' << bounds.minRight << ',' << std::setprecision(12)
+             << row.lowestLeft << ',' << row.lowestRight << ',' << row.negative << ',' << row.outside
+             << ',' << row.firstPage << ',' << row.firstLine << '\n';
+      outside += row.outside;
+      negative += row.negative;
+    }
+    stream.close();
+    if (!stream) throw std::runtime_error("Cannot finish Medina axis audit");
+    fs::rename(staging.path() / path.filename(), path);
+    std::cout << outside << " of " << negative << " negative-axis glyph instances below a declared minimum.\n";
+    const auto rangesPath = rankingPath(pdf, "-axis-ranges");
+    std::ofstream ranges(staging.path() / rangesPath.filename());
+    ranges << "glyph,min_left,min_right,neutral_width,width_at_left_min,width_at_right_min,width_at_both_mins\n";
+    const std::map<std::string, ValueLimits> sortedBounds(layout.expandableGlyphs.begin(), layout.expandableGlyphs.end());
+    for (const auto& [name, bounds] : sortedBounds) {
+      if (bounds.minLeft >= 0 && bounds.minRight >= 0) continue;
+      auto* base = layout.getGlyph(name, {});
+      if (!base) continue;
+      const auto width = [&](double left, double right) {
+        return layout.getGlyph(base->charcode, {.lefttatweel = left, .righttatweel = right})->width;
+      };
+      ranges << name << ',' << bounds.minLeft << ',' << bounds.minRight << ',' << base->width
+             << ',' << width(bounds.minLeft, 0) << ',' << width(0, bounds.minRight)
+             << ',' << width(bounds.minLeft, bounds.minRight) << '\n';
+    }
+    ranges.close();
+    if (!ranges) throw std::runtime_error("Cannot finish Medina axis ranges");
+    fs::rename(staging.path() / rangesPath.filename(), rangesPath);
+  }
+  std::stable_sort(proofs.begin(), proofs.end(), [](const auto& a, const auto& b) {
+    if (a.standard.xscale != b.standard.xscale) return a.standard.xscale < b.standard.xscale;
+    return a.natural.currentLineWidth > b.natural.currentLineWidth;
+  });
+  if (proofs.size() > static_cast<size_t>(count)) proofs.resize(count);
+  if (!proofs.empty()) {
+    const auto stagedPdf = staging.path() / pdf.filename();
+    writeMedinaProof(stagedPdf, layout, catalog, proofs, target);
+    fs::rename(stagedPdf, pdf);
+  }
+  fs::rename(staging.path() / csvPath.filename(), csvPath);
+  fs::rename(staging.path() / wordsPath.filename(), wordsPath);
+  std::cout << measured << " body lines, " << naturalTight << " naturally overfull, " << compressed
+            << " with horizontal compression.\nArtwork calibration " << catalog.ordinaryLineWidth << " catalog pixels per "
+            << OtLayout::TextWidth << " FU.\nLine CSV " << csvPath << "\nWord CSV " << wordsPath << '\n';
+  if (!proofs.empty())
+    std::cout << "Proof " << pdf << " (" << proofs.size() << (proofs.size() == 1 ? " line)\n" : " lines)\n");
+  else
+    std::cout << "No proof pages selected.\n";
+  if (verifyFit) {
+    std::cout << "Fit verification: " << transformed << " transformed body lines, " << widthFailures
+              << " advance or target failures, " << outside << " below-minimum instances.\n";
+    if (transformed || widthFailures || outside) return 1;
+  }
+  return 0;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
+    if (argc > 1 && std::string_view(argv[1]) == "madina-v4") return compareMedinaV4(argc, argv);
     if (argc == 2 && std::string_view(argv[1]) == "--self-test") {
       testComparisonGeometry();
       return 0;

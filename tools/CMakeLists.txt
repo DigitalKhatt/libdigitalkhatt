@@ -1,6 +1,6 @@
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-add_executable(digitalkhatt_generate_mushaf generate_mushaf.cpp)
+add_executable(digitalkhatt_generate_mushaf generate_mushaf.cpp MushafCorpus.cpp)
 target_link_libraries(digitalkhatt_generate_mushaf PRIVATE
   digitalkhatt::pdf digitalkhatt_layout_export ${DIGITALKHATT_SQLITE3_LIBRARY})
 target_compile_definitions(digitalkhatt_generate_mushaf PRIVATE
@@ -27,9 +27,15 @@ target_compile_definitions(digitalkhatt_compare_mushaf_shaping PRIVATE
   DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
 )
 
-add_executable(digitalkhatt_compare_extreme_lines compare_extreme_lines.cpp)
+add_executable(digitalkhatt_compare_extreme_lines compare_extreme_lines.cpp MushafCorpus.cpp MedinaArtwork.cpp)
 target_link_libraries(digitalkhatt_compare_extreme_lines PRIVATE
   digitalkhatt::otlayout PDFHummus::PDFWriter ${DIGITALKHATT_SQLITE3_LIBRARY})
+if(TARGET PDFHummus::Zlib)
+  target_link_libraries(digitalkhatt_compare_extreme_lines PRIVATE PDFHummus::Zlib)
+else()
+  find_package(ZLIB REQUIRED)
+  target_link_libraries(digitalkhatt_compare_extreme_lines PRIVATE ZLIB::ZLIB)
+endif()
 target_compile_definitions(digitalkhatt_compare_extreme_lines PRIVATE
   HB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR
   DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
