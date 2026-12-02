@@ -16,7 +16,7 @@ target_compile_definitions(digitalkhatt_generate_opentype PRIVATE
   DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
 )
 
-add_executable(digitalkhatt_compare_mushaf_shaping compare_mushaf_shaping.cpp)
+add_executable(digitalkhatt_compare_mushaf_shaping compare_mushaf_shaping.cpp MushafCorpus.cpp)
 target_link_libraries(digitalkhatt_compare_mushaf_shaping PRIVATE
   digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
 # The probes drive the justification internals directly.

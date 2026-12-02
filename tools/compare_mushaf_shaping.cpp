@@ -24,8 +24,10 @@
 #include <sqlite3.h>
 
 #include "Layout/GlyphVis.h"
+#include "Layout/MushafLayout.h"
 #include "Layout/OtLayout.h"
 #include "MPFont.h"
+#include "MushafCorpus.h"
 #include "digitalkhatt/justify/FeatureJustifier.h"
 #include "digitalkhatt/justify/declpolicy/DeclPolicyPageJustifier.h"
 #include "qurantext/quran.h"
@@ -856,14 +858,16 @@ std::size_t runSnapshot(OpenTypeProvider& provider, const std::vector<std::vecto
 
 void usage(const char* program) {
   std::cerr << "Usage: " << program
-            << " [options] oldmadina.mp font.otf\n"
-               "Compare qpc_v1_layout Mushaf shaping using live MetaPost outlines "
+            << " [options] font.mp font.otf\n"
+               "Compare Mushaf shaping using live MetaPost outlines "
                "and a generated OpenType font.\n\n"
                "Options:\n"
                "  -o, --output PATH    Detailed CSV output\n"
                "  --database PATH      quran-data.sqlite path\n"
                "  --resources DIR      mfplain.mp/mpost.mp/vmf.mp directory\n"
                "  --features PATH      feature file used to compile the live policy\n"
+               "  --layout NAME        qpc_v1_layout (default) or qpc_v4_layout\n"
+               "  --page-fitting NAME  none or xscale for the Madina v4 comparison\n"
                "  --pages A[-B]        Compare only this page or inclusive range\n"
                "  --tolerance N        Position tolerance in 1/256 font units\n"
                "  --trace-shrink P:L   Print cumulative sk01-sk20 widths\n"
@@ -933,6 +937,8 @@ int main(int argc, char** argv) {
     fs::path database{DIGITALKHATT_QURAN_DATABASE};
     fs::path resources{DIGITALKHATT_METAFONT_RESOURCES};
     fs::path features;
+    std::string layoutName = "qpc_v1_layout";
+    JustStyle v4Style = JustStyle::XScale;
     int firstPage = 1;
     int lastPage = 604;
     int tolerance = 1;
@@ -968,6 +974,15 @@ int main(int argc, char** argv) {
         resources = value();
       } else if (arg == "--features") {
         features = fs::absolute(value());
+      } else if (arg == "--layout") {
+        layoutName = value();
+        if (layoutName != "qpc_v1_layout" && layoutName != "qpc_v4_layout")
+          throw std::runtime_error("--layout expects qpc_v1_layout or qpc_v4_layout");
+      } else if (arg == "--page-fitting") {
+        const auto style = value();
+        if (style == "none") v4Style = JustStyle::None;
+        else if (style == "xscale") v4Style = JustStyle::XScale;
+        else throw std::runtime_error("--page-fitting expects none or xscale");
       } else if (arg == "--tolerance") {
         tolerance = std::stoi(value());
       } else if (arg == "--fail-on-difference") {
@@ -1073,7 +1088,13 @@ int main(int argc, char** argv) {
     OpenTypeProvider otProvider(otf, catalog, sourceLayout.interLineSpacing());
     digitalkhatt::justify::FeatureJustifier otJustifier(otProvider);
     digitalkhatt::justify::DeclPolicyPageJustifier otDeclPolicyJustifier(otProvider);
-    const auto pages = loadQpcV1Pages(database);
+    const bool v4 = layoutName == "qpc_v4_layout";
+    if (v4 && (!snapshotPath.empty() || compareDeclPolicy))
+      throw std::runtime_error("Use the Madina v4 layout for the live/OpenType feature comparison");
+    auto pages = v4 ? std::vector<std::vector<TextString>>{} : loadQpcV1Pages(database);
+    if (v4)
+      for (const auto& page : mushaf_tool::loadMushafCorpus(database.string(), layoutName))
+        pages.push_back(digitalkhatt::splitMushafLines(page));
     lastPage = std::min(lastPage, static_cast<int>(pages.size()));
     if (candidateTracePage != 0) {
       if (!runsDeclPolicy) throw std::runtime_error("--trace-candidates requires declarative-policy justification");
@@ -1100,15 +1121,16 @@ int main(int argc, char** argv) {
       return failOnDifference && differing != 0 ? 3 : 0;
     }
 
-    constexpr JustOption sourceOptions{JustType::Experimental2,
-                                       JustStyle::FontSizeXScale,
-                                       ShrinkType::Standard};
-    const JustOption otOptions{compareDeclPolicy ? JustType::DeclPolicy : JustType::Experimental2, JustStyle::FontSizeXScale, ShrinkType::Standard, stretchPolicy, shrinkPolicy};
+    const JustOption sourceOptions{v4 ? JustType::Experimental : JustType::Experimental2,
+                                   v4 ? v4Style : JustStyle::FontSizeXScale, ShrinkType::Standard};
+    const JustOption otOptions{compareDeclPolicy ? JustType::DeclPolicy : sourceOptions.justType,
+                               sourceOptions.justStyle, ShrinkType::Standard, stretchPolicy, shrinkPolicy};
     const double scale = (1 << OtLayout::SCALEBY) * OtLayout::EMSCALE;
     const int pageWidth = OtLayout::TextWidth << OtLayout::SCALEBY;
     std::size_t comparedGlyphs = 0;
     std::size_t differingGlyphs = 0;
     std::size_t differingLines = 0;
+    std::size_t differingWidths = 0, liveOverfull = 0, otOverfull = 0;
     bool sourceNewFace = true;
     bool otNewFace = true;
     std::chrono::steady_clock::duration regexTime{};
@@ -1122,7 +1144,9 @@ int main(int argc, char** argv) {
 
     for (int page = firstPage; page <= lastPage; ++page) {
       currentPage = page;
-      const auto lines = makeLines(pages.at(page - 1), page, pageWidth);
+      const auto& text = pages.at(page - 1);
+      const auto lines = v4 ? digitalkhatt::mushafLineInputs(text, page, pageWidth, layoutName)
+                            : makeLines(text, page, pageWidth);
       std::vector<LineLayoutInfo> sourcePage;
       std::vector<LineLayoutInfo> otPage;
       auto runRegex = [&] {
@@ -1131,12 +1155,12 @@ int main(int argc, char** argv) {
           sourcePage = otJustifier.justifyPage(
               scale, pageWidth, lines, sourceNewFace, false,
               HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, sourceOptions,
-              "qpc_v1_layout");
+              layoutName);
         } else {
           sourcePage = sourceLayout.justifyPage(
               scale, pageWidth, lines, sourceNewFace, false,
               HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, sourceOptions,
-              "qpc_v1_layout");
+              layoutName);
         }
         regexTime += std::chrono::steady_clock::now() - start;
         sourceNewFace = false;
@@ -1147,11 +1171,11 @@ int main(int argc, char** argv) {
                      ? otDeclPolicyJustifier.justifyPage(
                            scale, pageWidth, lines, otNewFace, false,
                            HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
-                           otOptions, "qpc_v1_layout")
+                           otOptions, layoutName)
                      : otJustifier.justifyPage(
                            scale, pageWidth, lines, otNewFace, false,
                            HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
-                           otOptions, "qpc_v1_layout");
+                           otOptions, layoutName);
         otNewFace = false;
         targetTime += std::chrono::steady_clock::now() - start;
       };
@@ -1176,6 +1200,13 @@ int main(int argc, char** argv) {
         }
         const auto& sourceGlyphs = sourcePage[line].glyphs;
         const auto& otGlyphs = otPage[line].glyphs;
+        if (v4 && lines[line].lineType == LineType::Line) {
+          const auto left = sourcePage[line].currentLineWidth * sourcePage[line].fontSize;
+          const auto right = otPage[line].currentLineWidth * otPage[line].fontSize;
+          differingWidths += std::abs(left - right) > tolerance;
+          liveOverfull += left > lines[line].width;
+          otOverfull += right > lines[line].width;
+        }
         if (page == tracePage && static_cast<int>(line + 1) == traceLine) {
           std::cout << "Final lookup trace page " << page << ", line "
                     << line + 1 << '\n';
@@ -1259,6 +1290,9 @@ int main(int argc, char** argv) {
               << targetMs << " ms\n"
               << "Target/regex time ratio: " << targetMs / regexMs << '\n'
               << "Report: " << fs::absolute(output) << '\n';
+    if (v4)
+      std::cout << "Differing body line widths: " << differingWidths << '\n'
+                << "Unscaled overfull body lines: live=" << liveOverfull << ", OpenType=" << otOverfull << '\n';
     return failOnDifference && differingGlyphs != 0 ? 3 : 0;
   } catch (const std::exception& error) {
     std::cerr << "error: " << error.what() << '\n';
