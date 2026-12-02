@@ -1,7 +1,9 @@
 #include "JustificationShaping.h"
 #include <digitalkhatt/justify/declpolicy/DependentMarkWidth.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
@@ -387,17 +389,12 @@ double getBufferWidth(hb_buffer_t* buffer) {
     totalWidth += glyphPositions[index].x_advance;
   return totalWidth;
 }
-// Measurement only ever sums x_advance, and mark/mkmk are pure attachment:
-// they move a mark's offsets, and a mark's advance is zero.  Turning them off
-// skips the GPOS lookups that dominate this font (75 MarkToBase and 10
-// MarkToMark) without changing the number being measured.  The final layout in
-// shapeLine keeps them, because there the offsets are the point.
+// Width measurement sums advances with mark attachment disabled. Rules that
+// change advances must run here. shapeLine applies final mark positioning.
 hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
   features.push_back({HB_TAG('m', 'a', 'r', 'k'), 0u, 0u, (unsigned int)-1});
   features.push_back({HB_TAG('m', 'k', 'm', 'k'), 0u, 0u, (unsigned int)-1});
-  // Dependent mark deformation affects ink and GPOS offsets, not advances.
-  // Defer it to the single final positioning pass, including full-shape probes
-  // whose mark/mkmk features are disabled here.
+  // Final positioning applies dependent mark deformation to the ink and attachment offsets.
   return shape(std::move(text), font, std::move(features), layout, parameters, false);
 }
 
@@ -533,6 +530,8 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
   hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(buffer, &glyph_count);
 
   LineLayoutInfo lineLayout;
+  std::vector<std::size_t> stretchSpaceIndices;
+  if (justResult.minimumStretchSpacing) stretchSpaceIndices.reserve(lineTextInfo.spaces.size());
   int currentlineWidth = 0;
   int lastAdjustedSpaceCluster = -1;
   double spaceAdjustmentRemainder = 0.0;
@@ -584,7 +583,12 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
     glyphLayout.beginsajda = false;
     glyphLayout.endsajda = false;
 
-    if (!justResult.isShrink) {
+    if (justResult.minimumStretchSpacing) {
+      if (lineTextInfo.spaces.contains(glyphLayout.cluster)) {
+        stretchSpaceIndices.push_back(lineLayout.glyphs.size());
+        glyphLayout.x_advance = 0; // Assign this space after measuring the shaped words.
+      }
+    } else if (!justResult.isShrink) {
       auto space = lineTextInfo.spaces.find(glyphLayout.cluster);
 
       if (space != lineTextInfo.spaces.end()) {
@@ -610,6 +614,21 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
     currentlineWidth += glyphLayout.x_advance;
 
     lineLayout.glyphs.push_back(glyphLayout);
+  }
+
+  if (!stretchSpaceIndices.empty()) {
+    // Measuring words in isolation misses kerning across spaces. Divide the
+    // width left by the fully shaped line evenly among its spaces.
+    const auto spaceCount = static_cast<std::int64_t>(stretchSpaceIndices.size());
+    const auto target = static_cast<std::int64_t>(std::floor(lineWidth / fontScale));
+    const auto totalSpaceWidth = std::max(target - currentlineWidth, spaceCount * justResult.minimumStretchSpacing.value());
+    std::int64_t assignedWidth = 0;
+    for (std::int64_t i = 0; i < spaceCount; ++i) {
+      const auto cumulativeWidth = (i + 1) * totalSpaceWidth / spaceCount;
+      lineLayout.glyphs[stretchSpaceIndices[i]].x_advance = static_cast<int>(cumulativeWidth - assignedWidth);
+      assignedWidth = cumulativeWidth;
+    }
+    currentlineWidth += static_cast<int>(totalSpaceWidth);
   }
 
   lineLayout.desiredLineWidth = lineWidth;

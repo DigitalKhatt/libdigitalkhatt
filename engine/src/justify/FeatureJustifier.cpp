@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <hb-ot.h>
@@ -81,9 +82,7 @@ using runtime::getWidth;
 using runtime::getWordWidth;
 using runtime::JustInfo;
 using runtime::JustResultByLine;
-using runtime::LayoutResult;
 using runtime::LineTextInfo;
-using runtime::shape;
 using runtime::shapeLine;
 using runtime::shrinkFeatureName;
 using runtime::SpaceType;
@@ -855,18 +854,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
                                     FeatureJustificationLayout& layout) {
   auto desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
 
-  auto lineText = lineTextInfo.lineText;
-
-  vector<LayoutResult> layOutResult{};
-
-  for (int wordIndex = 0; wordIndex < static_cast<int>(lineTextInfo.wordInfos.size()); wordIndex++) {
-    auto& wordInfo = lineTextInfo.wordInfos[wordIndex];
-
-    auto parWidth = getWidth(wordInfo.text, font, {});
-
-    layOutResult.push_back({parWidth, {}});
-  }
-
+  const auto& lineText = lineTextInfo.lineText;
   double currentLineWidth = getWidth(lineText, font, {});
 
   auto diff = desiredWidth - currentLineWidth;
@@ -877,53 +865,36 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
   result.simpleSpacing = spaceWidth;
   result.ayaSpacing = spaceWidth;
 
-  JustInfo justInfo{.fontFeatures = {},
-                    .desiredWidth = desiredWidth,
-                    .textLineWidth = currentLineWidth,
-                    .layoutResult = layOutResult,
-                    .font = font,
-                    .layout = &layout,
-                    .catalog = layout.justificationCatalog()};
-
   if (diff > 0) {
-    // stretch
+    const auto spaceCount = lineTextInfo.spaces.size();
+    const double maxStretchPerSpace = std::max(250 - spaceWidth, 0);
+    const double spaceCapacity = maxStretchPerSpace * spaceCount;
+    const double spaceStretch = std::min(diff, spaceCapacity);
+    currentLineWidth += spaceStretch;
 
-    // double maxStretchBySpace = std::min(100.0, spaceWidth * 1);
-    // double maxStretchByAyaSpace = std::min(200.0, spaceWidth * 2);
-    double maxStretchBySpace = std::max(250 - spaceWidth, 0);
-    double maxStretchByAyaSpace = std::max(250 - spaceWidth, 0);
-
-    double maxStretch = maxStretchBySpace * lineTextInfo.simpleSpaceIndexes.size() + maxStretchByAyaSpace * lineTextInfo.ayaSpaceIndexes.size();
-
-    auto stretch = min(desiredWidth - currentLineWidth, maxStretch);
-    auto spaceRatio = maxStretch != 0 ? stretch / maxStretch : 0;
-    auto stretchBySpace = spaceRatio * maxStretchBySpace;
-    auto stretchByByAyaSpace = spaceRatio * maxStretchByAyaSpace;
-
-    double simpleSpaceWidth = spaceWidth + stretchBySpace;
-    double ayaSpaceWidth = spaceWidth + stretchByByAyaSpace;
-
-    currentLineWidth += stretch;
-
-    justInfo.textLineWidth = currentLineWidth;
-
-    // stretching
-
-    if (desiredWidth > currentLineWidth) {
+    if (currentLineWidth < desiredWidth) {
+      JustInfo justInfo{.desiredWidth = desiredWidth,
+                        .textLineWidth = currentLineWidth,
+                        .font = font,
+                        .layout = &layout,
+                        .catalog = layout.justificationCatalog()};
+      justInfo.layoutResult.reserve(lineTextInfo.wordInfos.size());
+      for (const auto& word : lineTextInfo.wordInfos)
+        justInfo.layoutResult.push_back({getWidth(word.text, font, {}), {}});
       stretchLine(lineTextInfo, justInfo, justOption.justType);
       currentLineWidth = justInfo.textLineWidth;
+      result.fontFeatures = std::move(justInfo.fontFeatures);
     }
 
-    if (desiredWidth > currentLineWidth) {
-      // full justify with space
-      auto addToSpace = (desiredWidth - currentLineWidth) / lineTextInfo.spaces.size();
-      simpleSpaceWidth += addToSpace;
-      ayaSpaceWidth += addToSpace;
+    if (justOption.shrinkType == ShrinkType::Standard && justOption.justStyle != JustStyle::SCLX) {
+      result.minimumStretchSpacing = spaceWidth;
+    } else if (spaceCount != 0) {
+      const double ratio = spaceCapacity > 0 ? spaceStretch / spaceCapacity : 0;
+      const double stretchPerSpace = ratio * maxStretchPerSpace;
+      double spacing = spaceWidth + stretchPerSpace;
+      if (desiredWidth > currentLineWidth) spacing += (desiredWidth - currentLineWidth) / spaceCount;
+      result.simpleSpacing = result.ayaSpacing = spacing;
     }
-
-    result.simpleSpacing = simpleSpaceWidth;
-    result.ayaSpacing = ayaSpaceWidth;
-
   } else {
     // shrink
     if (justOption.justStyle == JustStyle::SCLX) {
@@ -947,10 +918,12 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
         result.isShrink = true;
       } else if (justOption.shrinkType == ShrinkType::Standard) {
         vector<hb_feature_t> features;
+        vector<TextFontFeatures> prefix;
 
         int shrinkFeatureIndex = 1;
         while (currentLineWidth > desiredWidth && shrinkFeatureIndex <= 20) {
           auto featureName = shrinkFeatureName(shrinkFeatureIndex);
+          prefix.push_back({featureName, 1});
           features.push_back({hb_tag_from_string(featureName.c_str(), static_cast<int>(featureName.size())),
                               (uint32_t)1,
                               (unsigned int)0,
@@ -958,12 +931,15 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
           auto newCurrentLineWidth = getWidth(lineText, font, features);
           if (newCurrentLineWidth < currentLineWidth) {
             currentLineWidth = newCurrentLineWidth;
-            result.globalFeatures.push_back({.name = featureName, .value = 1});
+            // Reuse the measured prefix. A zero-width step can still choose
+            // the forms required by a subsequent contextual substitution.
+            result.globalFeatures = prefix;
           }
           shrinkFeatureIndex++;
         }
         if (currentLineWidth < desiredWidth) {
-          result.addedSpaceAfterShrink = (desiredWidth - currentLineWidth) / lineTextInfo.spaces.size();
+          if (!lineTextInfo.spaces.empty())
+            result.addedSpaceAfterShrink = (desiredWidth - currentLineWidth) / lineTextInfo.spaces.size();
           result.xScale = 1;
         } else {
           result.xScale = desiredWidth / currentLineWidth;
@@ -974,8 +950,6 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
       }
     }
   }
-  result.fontFeatures = justInfo.fontFeatures;
-
   return result;
 }
 
