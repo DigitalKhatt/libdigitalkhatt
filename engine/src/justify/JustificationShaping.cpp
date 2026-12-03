@@ -291,6 +291,19 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
   }
 }
 
+static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsigned start, int length,
+                       const vector<hb_feature_t>& features) {
+  hb_buffer_set_segment_properties(buffer, &savedprops);
+  hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+  buffer->justContext = nullptr;
+  buffer->useCallback = true;
+  buffer->justifyLine = false;
+  // Supplying the source line preserves Arabic joining across a cut. Clusters
+  // and feature ranges are relative to the source, including for an RTL run.
+  hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(text.data()), static_cast<int>(text.size()), start, length);
+  hb_shape(font, buffer, features.data(), features.size());
+}
+
 hb_buffer_t* shape(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
   ShapingBuffer owner(hb_buffer_create());
   auto* buffer = owner.get();
@@ -366,15 +379,7 @@ hb_buffer_t* shape(TextString text, hb_font_t* font, vector<hb_feature_t> featur
     }, &context, nullptr);
   }
 
-  hb_buffer_set_segment_properties(buffer, &savedprops);
-  hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
-  buffer->justContext = nullptr;
-  buffer->useCallback = true;
-  buffer->justifyLine = false;
-
-  hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(text.data()), static_cast<int>(text.size()), 0, static_cast<int>(text.size()));
-
-  hb_shape(font, buffer, features.data(), features.size());
+  shapeRange(buffer, font, text, 0, static_cast<int>(text.size()), features);
   hb_buffer_set_post_gsub_func(buffer, nullptr, nullptr, nullptr);
   if (context.error) std::rethrow_exception(context.error);
   if ((!parameters.empty() || context.dependentMarks) && !context.applied) throw std::runtime_error("shaper did not provide the required post-GSUB parameter stage");
@@ -389,11 +394,14 @@ double getBufferWidth(hb_buffer_t* buffer) {
     totalWidth += glyphPositions[index].x_advance;
   return totalWidth;
 }
-// Width measurement sums advances with mark attachment disabled. Rules that
-// change advances must run here. shapeLine applies final mark positioning.
-hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
+// Advance-changing lookups must run during measurement. shapeLine applies final mark positioning.
+static void disableMarkAttachment(vector<hb_feature_t>& features) {
   features.push_back({HB_TAG('m', 'a', 'r', 'k'), 0u, 0u, (unsigned int)-1});
   features.push_back({HB_TAG('m', 'k', 'm', 'k'), 0u, 0u, (unsigned int)-1});
+}
+
+hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
+  disableMarkAttachment(features);
   // Final positioning applies dependent mark deformation to the ink and attachment offsets.
   return shape(std::move(text), font, std::move(features), layout, parameters, false);
 }
@@ -404,65 +412,105 @@ double getWidth(const TextString& text, hb_font_t* font, const vector<hb_feature
   hb_buffer_destroy(buffer);
   return totalWidth;
 }
-double getWordWidth(const WordInfo& wordInfo, const map<int, vector<TextFontFeatures>>& justResults,
-                    hb_font_t* font, ShapingBuffer* shapedWord, const FeatureJustificationLayout* layout, std::span<const TextFontFeatures> globalFeatures, const map<int, hb_codepoint_t>& substitutions, const map<int, vector<TextFontFeatures>>& baseline) {
+static hb_feature_t characterFeature(const TextFontFeatures& feature, unsigned cluster) {
+  return {hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())),
+          static_cast<uint32_t>(feature.value), cluster, cluster + 1};
+}
+
+double getWordWidth(const WordInfo& word, const map<int, vector<TextFontFeatures>>& justResults,
+                    hb_font_t* font, ShapingBuffer* shapedText, const FeatureJustificationLayout* layout, std::span<const TextFontFeatures> globalFeatures, const map<int, hb_codepoint_t>& substitutions, const map<int, vector<TextFontFeatures>>& baseline) {
   vector<hb_feature_t> features{};
   vector<GlyphParameterAssignment> parameters;
+  const auto& text = word.text;
+  const int startIndex = word.startIndex;
+  const int endIndex = word.endIndex + 1;
 
   for (const auto& feature : globalFeatures) {
     features.push_back({hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())), static_cast<uint32_t>(feature.value), 0u, static_cast<unsigned int>(-1)});
   }
 
   for (const auto& [cluster, substitute] : substitutions) {
-    if (cluster < wordInfo.startIndex || cluster > wordInfo.endIndex) continue;
-    parameters.push_back({static_cast<unsigned>(cluster - wordInfo.startIndex), NoGlyphAxis, 0, substitute});
+    if (cluster < startIndex || cluster >= endIndex) continue;
+    parameters.push_back({static_cast<unsigned>(cluster - startIndex), NoGlyphAxis, 0, substitute});
   }
 
-  for (int i = wordInfo.startIndex; i <= wordInfo.endIndex; i++) {
+  for (int i = startIndex; i < endIndex; i++) {
     if (const auto seed = baseline.find(i); seed != baseline.end()) {
-      for (const auto& value : seed->second) parameters.push_back({static_cast<unsigned>(i - wordInfo.startIndex), value.axis, value.value, static_cast<hb_codepoint_t>(-1), value.additive});
+      for (const auto& value : seed->second) parameters.push_back({static_cast<unsigned>(i - startIndex), value.axis, value.value, static_cast<hb_codepoint_t>(-1), value.additive});
     }
     auto justInfo = justResults.find(i);
     if (justInfo != justResults.end()) {
       for (auto& feat : justInfo->second) {
         if (feat.axis != NoGlyphAxis) {
-          parameters.push_back({static_cast<unsigned>(i - wordInfo.startIndex), feat.axis, static_cast<double>(feat.value), static_cast<hb_codepoint_t>(-1), feat.additive});
+          parameters.push_back({static_cast<unsigned>(i - startIndex), feat.axis, static_cast<double>(feat.value), static_cast<hb_codepoint_t>(-1), feat.additive});
           continue;
         }
-        features.push_back({hb_tag_from_string(feat.name.c_str(), static_cast<int>(feat.name.size())),
-                            (uint32_t)feat.value,
-                            (unsigned int)(i - wordInfo.startIndex),
-                            (unsigned int)(i - wordInfo.startIndex + 1)});
+        features.push_back(characterFeature(feat, static_cast<unsigned>(i - startIndex)));
       }
     }
   }
 
-  if (shapedWord == nullptr && parameters.empty()) return getWidth(wordInfo.text, font, features);
+  if (shapedText == nullptr && parameters.empty()) return getWidth(text, font, features);
 
-  ShapingBuffer buffer(shapeForMeasurement(wordInfo.text, font, features, layout, parameters));
+  ShapingBuffer buffer(shapeForMeasurement(text, font, features, layout, parameters));
   const auto totalWidth = getBufferWidth(buffer.get());
-  if (shapedWord) *shapedWord = std::move(buffer);
+  if (shapedText) *shapedText = std::move(buffer);
   return totalWidth;
 }
 
-// Reshapes the word with the staged features and measures it, keeping the
-// result only when it fits the requested direction without crossing the target.
+static double stretchWidth(TextView line, const StretchWindow& window, hb_font_t* font,
+                           const map<int, vector<TextFontFeatures>>& assigned) {
+  vector<hb_feature_t> features;
+  for (auto it = assigned.lower_bound(window.startIndex); it != assigned.end() && it->first < window.endIndex; ++it)
+    for (const auto& feature : it->second)
+      features.push_back(characterFeature(feature, static_cast<unsigned>(it->first)));
+  disableMarkAttachment(features);
+  ShapingBuffer buffer(hb_buffer_create());
+  shapeRange(buffer.get(), font, line, window.startIndex, window.endIndex - window.startIndex, features);
+  return getBufferWidth(buffer.get());
+}
+
 AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo, const map<int, vector<TextFontFeatures>>& newFeatures,
                                bool retainGlyphs, const map<int, hb_codepoint_t>* newSubstitutions, bool shrinking) {
   auto& layout = justInfo.layoutResult[wordIndex];
-
   const auto& wordInfo = lineTextInfo.wordInfos[wordIndex];
-
+  auto& windows = justInfo.stretchWindows;
+  auto* window = windows.empty() ? nullptr : &windows[wordIndex];
   ShapingBuffer candidate;
   const auto& substitutions = newSubstitutions == nullptr ? justInfo.substitutions : *newSubstitutions;
-  const auto wordNewWidth = getWordWidth(wordInfo, newFeatures, justInfo.font, retainGlyphs ? &candidate : nullptr, justInfo.layout, justInfo.globalFeatures, substitutions, justInfo.baselineFeatures);
-  auto diff = wordNewWidth - layout.parWidth;
+  double previousWidth;
+  double newWidth;
+  if (window) {
+    if (!window->acceptedWidth)
+      window->acceptedWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo.font, justInfo.fontFeatures);
+    previousWidth = *window->acceptedWidth;
+    newWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo.font, newFeatures);
+  } else {
+    previousWidth = layout.parWidth;
+    newWidth = getWordWidth(wordInfo, newFeatures, justInfo.font, retainGlyphs ? &candidate : nullptr, justInfo.layout, justInfo.globalFeatures, substitutions, justInfo.baselineFeatures);
+  }
+  const double diff = newWidth - previousWidth;
   const bool fits = shrinking
       ? diff < 0 && justInfo.textLineWidth + diff >= justInfo.desiredWidth
-      : wordNewWidth != layout.parWidth && justInfo.textLineWidth + diff < justInfo.desiredWidth;
-  if (std::isfinite(wordNewWidth) && fits) {
+      : diff != 0 && justInfo.textLineWidth + diff < justInfo.desiredWidth;
+  if (std::isfinite(newWidth) && fits) {
     justInfo.textLineWidth += diff;
-    layout.parWidth = wordNewWidth;
+    if (window) {
+      window->acceptedWidth = newWidth;
+      const auto invalidate = [&](StretchWindow& neighbor) {
+        if (!neighbor.acceptedWidth) return;
+        const int first = std::max(neighbor.startIndex, wordInfo.startIndex);
+        const int end = std::min(neighbor.endIndex, wordInfo.endIndex + 1);
+        const auto& before = justInfo.fontFeatures;
+        if (!std::equal(before.lower_bound(first), before.lower_bound(end),
+                        newFeatures.lower_bound(first), newFeatures.lower_bound(end)))
+          neighbor.acceptedWidth.reset();
+      };
+      if (wordIndex > 0) invalidate(windows[wordIndex - 1]);
+      if (wordIndex + 1 < static_cast<int>(windows.size())) invalidate(windows[wordIndex + 1]);
+    } else {
+      layout.parWidth = newWidth;
+    }
     justInfo.fontFeatures = newFeatures;
     if (newSubstitutions != nullptr) justInfo.substitutions = *newSubstitutions;
     if (retainGlyphs) {
@@ -617,8 +665,7 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
   }
 
   if (!stretchSpaceIndices.empty()) {
-    // Measuring words in isolation misses kerning across spaces. Divide the
-    // width left by the fully shaped line evenly among its spaces.
+    // Divide the width left by the final non-space advances evenly among spaces.
     const auto spaceCount = static_cast<std::int64_t>(stretchSpaceIndices.size());
     const auto target = static_cast<std::int64_t>(std::floor(lineWidth / fontScale));
     const auto totalSpaceWidth = std::max(target - currentlineWidth, spaceCount * justResult.minimumStretchSpacing.value());

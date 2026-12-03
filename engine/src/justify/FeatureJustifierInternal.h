@@ -61,6 +61,12 @@ struct LayoutResult {
   std::map<StretchType, SubWordCharIndex> appliedKashidas;
 };
 
+struct StretchWindow {
+  int startIndex;
+  int endIndex;  // Exclusive.
+  std::optional<double> acceptedWidth;
+};
+
 struct SubWordInfo {
   std::vector<int> baseIndexes;
   TextString baseText;
@@ -137,6 +143,8 @@ struct JustInfo {
   double textLineWidth;
   double initialLineWidth = 0;
   std::vector<LayoutResult> layoutResult;
+  // Feature stretching includes the neighboring bases and their marks in each measurement.
+  std::vector<StretchWindow> stretchWindows;
   hb_font_t* font;
   const FeatureJustificationLayout* layout = nullptr;
   const CompiledJustificationCatalog* catalog = nullptr;
@@ -160,10 +168,9 @@ struct JustInfo {
   std::vector<std::uint64_t> attachmentGlyphs;
 };
 
-// Reshapes the word with the staged features, measures it, and keeps the
-// result only if it widens the line without crossing the target width. With
-// retainGlyphs, also commits the measured buffer into acceptedWordBuffers;
-// rejected candidates are destroyed without replacing it.
+// Measures a proposed change on the word or its stretch window and applies
+// it if the width change fits. Declarative policies can also retain the
+// accepted word's glyphs for recognition on their next pass.
 // Defined in JustificationShaping.cpp.
 AppliedResult tryApplyFeatures(
     int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo,
