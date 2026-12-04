@@ -42,6 +42,7 @@ class MPFont {
   MPFont& operator=(const MPFont&) = delete;
 
   bool initialize(std::string source, std::filesystem::path projectFile);
+  void setProjectFile(std::filesystem::path projectFile);
   std::string execute(std::string_view command);
 
   double numericVariable(std::string_view name) const;

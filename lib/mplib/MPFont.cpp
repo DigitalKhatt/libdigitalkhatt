@@ -12,7 +12,11 @@ void MPFont::shipoutBackend(MP mp, void* edge) {
   static_cast<MPFont*>(mp->userdata)->shipout(edge);
 }
 
-char* MPFont::findFile(MP, const char* name, const char* mode, int type) {
+char* MPFont::findFile(MP mp, const char* name, const char* mode, int type) {
+  if (mode[0] == 'r' && mp->userdata && std::filesystem::path{name}.is_relative()) {
+    const auto local = (static_cast<MPFont*>(mp->userdata)->projectDirectory_ / name).string();
+    if (mp_file_readable(local.c_str())) return mp_strdup(local.c_str());
+  }
   if (mode[0] != 'r' || mp_file_readable(name) || type) return mp_strdup(name);
   return nullptr;
 }
@@ -39,9 +43,7 @@ void MPFont::clear() {
 
 bool MPFont::initialize(std::string source, std::filesystem::path projectFile) {
   clear();
-  projectFile_ = std::filesystem::absolute(std::move(projectFile));
-  projectDirectory_ = projectFile_.parent_path();
-  fontName_ = projectFile_.stem().string();
+  setProjectFile(std::move(projectFile));
 
   MP_options* options = mp_options();
   options->noninteractive = 1;
@@ -69,6 +71,16 @@ bool MPFont::initialize(std::string source, std::filesystem::path projectFile) {
   mp_->job_name = strdup(fontName_.c_str());
   readAxes();
   return true;
+}
+
+void MPFont::setProjectFile(std::filesystem::path projectFile) {
+  projectFile_ = std::filesystem::absolute(std::move(projectFile));
+  projectDirectory_ = projectFile_.parent_path();
+  fontName_ = projectFile_.stem().string();
+  if (mp_) {
+    if (mp_->job_name) mp_xfree(mp_->job_name);
+    mp_->job_name = strdup(fontName_.c_str());
+  }
 }
 
 std::string MPFont::execute(std::string_view command) {
