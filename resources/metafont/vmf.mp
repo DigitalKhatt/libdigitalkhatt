@@ -839,6 +839,16 @@ vardef axisdelta[](expr dmax,dmin) =
     weight_ * dmax
   fi
 enddef;
+% The suffix selects the axis, as in axisdelta. Angles use signed deltas in degrees.
+vardef iang[](expr dft,dmax,dmin) =
+  dft + axisdelta[@](dmax,dmin)
+enddef;
+% Tensions use absolute master values. Reciprocals interpolate handle length.
+vardef itens[](expr dft,tmax,tmin) =
+  if (params@ ?? 0) = 0: dft
+  else: 1 / (1/dft + axisdelta[@](1/tmax - 1/dft,1/tmin - 1/dft))
+  fi
+enddef;
 % Apply two selectable editor axes to one default point. The two-digit suffix
 % names the parameter slots; for example lerp02(...) combines
 % lefttatweel (params0) with the third/body axis (params2). Keeping the axis
