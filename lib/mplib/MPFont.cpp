@@ -7,14 +7,12 @@
 #include <cstring>
 
 #include <stdexcept>
-
-void MPFont::shipoutBackend(MP mp, void* edge) {
-  static_cast<MPFont*>(mp->userdata)->shipout(edge);
-}
+#include <utility>
 
 char* MPFont::findFile(MP mp, const char* name, const char* mode, int type) {
-  if (mode[0] == 'r' && mp->userdata && std::filesystem::path{name}.is_relative()) {
-    const auto local = (static_cast<MPFont*>(mp->userdata)->projectDirectory_ / name).string();
+  if (mode[0] == 'r' && std::filesystem::path{name}.is_relative()) {
+    const auto& font = static_cast<Execution*>(mp->userdata)->font;
+    const auto local = (font.projectDirectory_ / name).string();
     if (mp_file_readable(local.c_str())) return mp_strdup(local.c_str());
   }
   if (mode[0] != 'r' || mp_file_readable(name) || type) return mp_strdup(name);
@@ -25,13 +23,6 @@ MPFont::~MPFont() { clear(); }
 
 void MPFont::clear() {
   if (mp_) {
-    for (auto& [code, info] : edges_) {
-      mp_gr_toss_objects_extended(info.currentPicture);
-      for (auto& [name, picture] : info.controlledPictures)
-        if (picture) mp_gr_toss_objects_extended(picture);
-      for (auto& [name, picture] : info.controlledPictureSources)
-        if (picture) mp_gr_toss_objects_extended(picture);
-    }
     mp_finish(mp_);
     mp_ = nullptr;
   }
@@ -51,8 +42,10 @@ bool MPFont::initialize(std::string source, std::filesystem::path projectFile) {
   options->ini_version = true;
   options->math_mode = mp_math_double_mode;
   options->job_name = const_cast<char*>("VisualMetaFont");
-  options->shipout_backend = shipoutBackend;
-  options->userdata = this;
+  options->shipout_backend = [](MP mp, void* picture) {
+    if (picture) static_cast<Execution*>(mp->userdata)->shipout(picture);
+  };
+  options->userdata = &defaultExecution_;
   options->find_file = findFile;
   mp_ = mp_initialize(options);
   if (!mp_) throw std::runtime_error("Could not initialize MetaPost");
@@ -84,7 +77,16 @@ void MPFont::setProjectFile(std::filesystem::path projectFile) {
 }
 
 std::string MPFont::execute(std::string_view command) {
+  return execute(command, defaultExecution_);
+}
+
+std::string MPFont::execute(std::string_view command, Execution& execution) {
   if (!mp_) throw std::runtime_error("MetaPost is not initialized");
+  struct RestoreContext {
+    MP mp;
+    void* previous;
+    ~RestoreContext() { mp->userdata = previous; }
+  } restore{mp_, std::exchange(mp_->userdata, &execution)};
   mp_->history = mp_spotless;
   const int status = mp_execute(mp_, const_cast<char*>(command.data()), command.size());
   const mp_run_data* results = mp_rundata(mp_);
@@ -124,49 +126,40 @@ std::string MPFont::stringVariable(std::string_view name) const {
   return getMPStringVariable(mp_, key.c_str(), &value) && value ? value : "";
 }
 
-std::vector<mp_edge_object*> MPFont::edges() const {
-  std::vector<mp_edge_object*> result;
+std::vector<MPGlyphPtr> MPFont::renderedGlyphs() const {
+  std::vector<MPGlyphPtr> result;
   result.reserve(edges_.size());
-  for (const auto& [code, info] : edges_) result.push_back(info.currentPicture);
+  for (const auto& [code, info] : edges_)
+    result.emplace_back(info, &info->currentPicture);
   return result;
 }
 
-mp_edge_object* MPFont::edge(int code) const {
+MPGlyphPtr MPFont::renderedGlyph(int code) const {
   const auto it = edges_.find(code);
-  return it == edges_.end() ? nullptr : it->second.currentPicture;
+  if (it == edges_.end()) return nullptr;
+  const auto& info = it->second;
+  return {info, &info->currentPicture};
 }
 
-MPFontGlyphInfo MPFont::glyphInfo(int code) const {
+MPFontGlyphSnapshot MPFont::glyphInfo(int code) const {
   const auto it = edges_.find(code);
-  return it == edges_.end() ? MPFontGlyphInfo{} : it->second;
+  return it == edges_.end() ? nullptr : it->second;
 }
 
-void MPFont::shipout(void* value) {
-  auto* edge = convert_to_edge(mp_, value);
-  if (!edge) return;
-  auto [it, inserted] = edges_.try_emplace(edge->charcode);
-  if (!inserted) {
-    mp_gr_toss_objects_extended(it->second.currentPicture);
-    for (auto& [name, picture] : it->second.controlledPictures)
-      if (picture) mp_gr_toss_objects_extended(picture);
-    for (auto& [name, picture] : it->second.controlledPictureSources)
-      if (picture) mp_gr_toss_objects_extended(picture);
-  }
-  it->second = MPFontGlyphInfo{edge, {}, {}};
-  auto& info=it->second;
+void MPFont::publishGlyph(void* value) {
+  auto info = std::make_shared<MPFontGlyphInfo>(mp_, value);
+  auto capture = [&](auto& pictures, const std::string& key, const std::string& variable) {
+    if (auto* picture = mp_named_picture(mp_, variable.c_str()))
+      pictures.try_emplace(key, mp_, picture, false);
+  };
   for (const auto& name : controlledPictureNames_) {
-    mp_edge_object* picture = nullptr;
-    if (getMPPictureVariable(mp_, name.c_str(), &picture))
-      info.controlledPictures.emplace(name, picture);
-    picture=nullptr;
-    if (getMPPictureVariable(mp_, (name+".vmfSourceCapture").c_str(), &picture))
-      info.controlledPictureSources.emplace(name,picture);
+    capture(info->controlledPictures, name, name);
+    capture(info->controlledPictureSources, name, name + ".vmfSourceCapture");
   }
-  if (!controlledPictureNames_.empty()) {
-    mp_edge_object* picture=nullptr;
-    if (getMPPictureVariable(mp_,"vmfFinalSourceCapture",&picture))
-      info.controlledPictureSources.emplace("",picture);
-  }
+  if (!controlledPictureNames_.empty())
+    capture(info->controlledPictureSources, "", "vmfFinalSourceCapture");
+  const int code = info->currentPicture.charcode;
+  edges_.insert_or_assign(code, std::move(info));
 }
 
 void MPFont::setControlledPictureNames(std::vector<std::string> names) {
@@ -185,18 +178,19 @@ bool MPFont::hasGlyph(std::string_view name) const {
   return glyphSources_.contains(std::string{name});
 }
 
-void MPFont::generateAlternate(std::string_view name, double left, double right,
-                               double third, double fourth, double fifth,
-                               double scaleX, std::string_view source,
-                               int alternateCode) {
+std::unique_ptr<const MPGlyph> MPFont::generateAlternate(std::string_view name, double left, double right,
+    double third, double fourth, double fifth, double scaleX, std::string_view source, int alternateCode) {
   const std::pair<unsigned, double> parameters[]{{0, left}, {1, right}, {2, third}, {3, fourth}, {4, fifth}, {100, scaleX}};
-  generateAlternate(name, parameters, source, alternateCode);
+  return generateAlternate(name, parameters, source, alternateCode);
 }
 
-void MPFont::generateAlternate(std::string_view name, std::span<const std::pair<unsigned, double>> parameters,
-                               std::string_view source, int alternateCode) {
-  std::string prefix{"save params;"};
-  prefix.reserve(16 + parameters.size() * 32);
+std::unique_ptr<const MPGlyph> MPFont::generateAlternate(std::string_view name,
+    std::span<const std::pair<unsigned, double>> parameters, std::string_view source, int alternateCode) {
+  std::string command;
+  if (alternateCode != AlternateScratchCode)
+    command = "begingroup save alternatechar; alternatechar:=" + std::to_string(alternateCode) + ";";
+  command += "save params;";
+  command.reserve(command.size() + parameters.size() * 32);
   bool deformed = false;
   double scaleX = 0;
   for (const auto& [index, value] : parameters) {
@@ -204,75 +198,41 @@ void MPFont::generateAlternate(std::string_view name, std::span<const std::pair<
     char buffer[96];
     const int length = std::snprintf(buffer, sizeof(buffer), "params%u:=%.9g;", index, value);
     if (length < 0 || static_cast<std::size_t>(length) >= sizeof(buffer)) throw std::runtime_error("MetaPost parameter formatting failed");
-    prefix.append(buffer, length);
+    command.append(buffer, length);
     if (index == 100) scaleX = value;
     else deformed |= value != 0;
   }
   if (!source.empty()) {
-    execute(prefix + std::string{source});
-    return;
-  }
-  if (deformed) {
-    execute(prefix + "generateAlternate(" + std::string{name} + "$,params);");
-    return;
-  }
-  const auto it = glyphSources_.find(std::string{name});
-  if (it == glyphSources_.end()) throw std::runtime_error("Unknown glyph source");
-  std::string glyphSource = it->second.source;
-  if (scaleX == 0) {
-    const std::string begin = it->second.beginMacro + "(" + std::string{name} + "," +
-                              std::to_string(it->second.unicode);
-    const std::string replacement = it->second.beginMacro + "(alternatechar," +
-                                    std::to_string(alternateCode);
-    if (const auto pos = glyphSource.find(begin); pos != std::string::npos)
-      glyphSource.replace(pos, begin.size(), replacement);
-  }
-  execute(prefix + glyphSource);
-}
-
-mp_graphic_object* MPFont::copyBody(const mp_graphic_object* body) const {
-  mp_graphic_object* result = nullptr;
-  mp_graphic_object* tail = nullptr;
-  auto copyPath = [this](mp_gr_knot knot) {
-    if (!knot) return static_cast<mp_gr_knot>(nullptr);
-    mp_gr_knot first = nullptr, last = nullptr;
-    auto* point = knot;
-    do {
-      auto* copy = static_cast<mp_gr_knot>(mp_xmalloc(mp_, 1, sizeof(mp_gr_knot_data)));
-      *copy = *point;
-      copy->next = nullptr;
-      if (!first) first = copy; else last->next = copy;
-      last = copy;
-      point = point->next;
-    } while (point && point != knot);
-    if (point == knot) last->next = first;
-    return first;
-  };
-  for (; body; body = body->next) {
-    mp_graphic_object* next = nullptr;
-    if (body->type == mp_fill_code) {
-      const auto* src = reinterpret_cast<const mp_fill_object*>(body);
-      auto* dst = reinterpret_cast<mp_fill_object*>(mp_new_graphic_object(mp_, mp_fill_code));
-      dst->path_p = copyPath(src->path_p); dst->next = nullptr;
-      dst->pre_script = src->pre_script ? strdup(src->pre_script) : nullptr;
-      dst->post_script = src->post_script ? strdup(src->post_script) : nullptr;
-      dst->pen_p = nullptr; dst->htap_p = nullptr;
-      dst->color_model = src->color_model; dst->color = src->color;
-      next = reinterpret_cast<mp_graphic_object*>(dst);
-    } else if (body->type == mp_stroked_code) {
-      const auto* src = reinterpret_cast<const mp_stroked_object*>(body);
-      auto* dst = reinterpret_cast<mp_stroked_object*>(mp_new_graphic_object(mp_, mp_stroked_code));
-      dst->path_p = copyPath(src->path_p); dst->next = nullptr;
-      dst->pre_script = src->pre_script ? strdup(src->pre_script) : nullptr;
-      dst->post_script = src->post_script ? strdup(src->post_script) : nullptr;
-      dst->pen_p = nullptr; dst->color_model = src->color_model; dst->color = src->color;
-      next = reinterpret_cast<mp_graphic_object*>(dst);
+    command.append(source);
+  } else if (deformed) {
+    command += "generateAlternate(" + std::string{name} + "$,params);";
+  } else {
+    const auto it = glyphSources_.find(std::string{name});
+    if (it == glyphSources_.end()) throw std::runtime_error("Unknown glyph source");
+    std::string glyphSource = it->second.source;
+    if (scaleX == 0) {
+      const std::string begin = it->second.beginMacro + "(" + std::string{name} + "," +
+                                std::to_string(it->second.unicode);
+      const std::string replacement = it->second.beginMacro + "(alternatechar," +
+                                      std::to_string(alternateCode);
+      if (const auto pos = glyphSource.find(begin); pos != std::string::npos)
+        glyphSource.replace(pos, begin.size(), replacement);
     }
-    if (!next) continue;
-    if (!result) result = next; else tail->next = next;
-    tail = next;
+    command += glyphSource;
   }
-  return result;
+  if (alternateCode != AlternateScratchCode) command += "\nendgroup;";
+
+  std::unique_ptr<const MPGlyph> alternate;
+  auto capture = [&](void* picture) {
+    if (mp_shipout_charcode(mp_) == alternateCode)
+      alternate = std::make_unique<const MPGlyph>(mp_, picture, true);
+    else
+      publishGlyph(picture);
+  };
+  Execution execution{*this, std::ref(capture)};
+  execute(command, execution);
+  if (!alternate) throw std::runtime_error("MetaPost did not generate alternate for " + std::string{name});
+  return alternate;
 }
 
 std::string MPFont::familyName() const { return stringVariable("nametable familyName"); }

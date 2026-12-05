@@ -5,7 +5,7 @@
 #include <iterator>  // Clipper2 1.5.4 uses std::back_inserter.
 
 #include "clipper2/clipper.h"
-#include "mplibps.h"
+#include "MPGlyph.h"
 #include "polypartition.h"
 
 namespace geometry {
@@ -591,7 +591,7 @@ static ContourCubic getContour(mp_gr_knot h) {
   return contour;
 }
 
-GlyphCubic getGlyphCubic(mp_graphic_object* body) {
+GlyphCubic getGlyphCubic(const MPGraphic* body) {
   GlyphCubic glyphCubic;
 
   if (body) {
@@ -599,7 +599,7 @@ GlyphCubic getGlyphCubic(mp_graphic_object* body) {
       switch (body->type) {
         case mp_fill_code: {
           glyphCubic.paths.push_back(
-              getContour(((mp_fill_object*)body)->path_p));
+              getContour(body->path));
 
           break;
         }

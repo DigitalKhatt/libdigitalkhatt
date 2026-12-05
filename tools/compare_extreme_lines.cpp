@@ -1005,8 +1005,8 @@ std::string pathForGlyph(const GlyphVis& glyph) {
   for (auto* object = glyph.mpPath(); object; object = object->next) {
     if (object->type != mp_fill_code && object->type != mp_stroked_code)
       continue;
-    const auto* fill = reinterpret_cast<const mp_fill_object*>(object);
-    auto* first = fill->path_p;
+    const auto* fill = object;
+    auto* first = fill->path;
     if (!first) continue;
     hasPath = true;
     stream << first->x_coord << ' ' << first->y_coord << " m\n";

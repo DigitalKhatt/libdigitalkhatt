@@ -90,9 +90,9 @@ public:
       std::cout << "cannot initilize mp";
     }
 
-    for (mp_edge_object *p : mpFont.edges()) {
+    for (const auto& p : mpFont.renderedGlyphs()) {
       if (p->charname == glyphName) {
-        mp_graphic_object *body = p->body;
+        const MPGraphic*body = p->body();
 
         if (body) {
           edgetoHTML5Path(body, ctx);
@@ -187,7 +187,7 @@ public:
         ctx.call<void>("scale", fontScale, fontScale);
 
         if (auto *outline = layout->getGlyph(glyph)) {
-          edgetoHTML5Path(outline->copiedPath, ctx);
+          edgetoHTML5Path(outline->mpPath(), ctx);
         }
         ctx.call<void>("restore");
 
@@ -219,7 +219,7 @@ public:
     GlyphVis *glyph = layout->getGlyph(glyphIndex, parameters);
 
     if (glyph) {
-      edgetoHTML5Path(glyph->copiedPath, ctx);
+      edgetoHTML5Path(glyph->mpPath(), ctx);
     }
   }
 
@@ -312,7 +312,7 @@ private:
     }
   }
 
-  void edgetoHTML5Path(mp_graphic_object *body, emscripten::val ctx) {
+  void edgetoHTML5Path(const MPGraphic*body, emscripten::val ctx) {
 
     if (body) {
 
@@ -320,7 +320,7 @@ private:
       do {
         switch (body->type) {
         case mp_fill_code: {
-          filltoHTML5Path(((mp_fill_object *)body)->path_p, ctx);
+          filltoHTML5Path((body)->path, ctx);
 
           break;
         }
@@ -380,7 +380,7 @@ private:
 
         auto glyphToPoly = glyphToPolys.find(glyphVis);
         if (glyphToPoly == glyphToPolys.end()) {
-          auto cubics = getGlyphCubic(glyphVis->copiedPath);
+          auto cubics = getGlyphCubic(glyphVis->mpPath());
           auto geometry =
               marks.contains(glyphName)
                   ? buildPolyFromCubics(cubics, CUBIC_FLATNESS_TOLERANCE)

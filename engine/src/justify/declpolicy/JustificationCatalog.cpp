@@ -3,6 +3,7 @@
 #include "NativeParameterAttribute.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -205,6 +206,19 @@ bool positionMatches(std::string_view position, bool firstInSubword,
                               std::string(position));
 }
 
+unsigned glyphFactContext(const GlyphFactInput& glyph) {
+  return (has(glyph.glyphName, ".init") << 0) |
+         (has(glyph.glyphName, ".medi") << 1) |
+         (has(glyph.glyphName, ".fina") << 2) |
+         (has(glyph.glyphName, ".isol") << 3) |
+         (glyph.firstInSubword << 4) | (glyph.lastInSubword << 5);
+}
+
+bool contextMatches(const DfaFactSource& fact, unsigned context) {
+  return formMatches(fact.form, context & 1, context & 2, context & 4, context & 8) &&
+         positionMatches(fact.position, context & 16, context & 32);
+}
+
 void validateFactDefinition(const DfaFactSource& fact, const std::string& label) {
   (void)formMatches(fact.form, false, false, false, true);
   (void)positionMatches(fact.position, false, false);
@@ -315,25 +329,57 @@ CandidateWidthMode candidateWidthMode(std::string_view name) {
 
 }  // namespace
 
+class CompiledGlyphFacts {
+ public:
+  explicit CompiledGlyphFacts(std::span<const DfaFactSource> facts) {
+    if (facts.size() > 64)
+      throw std::invalid_argument("a declarative-policy catalog cannot contain more than 64 facts");
+    for (std::size_t index = 0; index < facts.size(); ++index) {
+      const auto bit = std::uint64_t{1} << index;
+      const auto& fact = facts[index];
+      for (unsigned context = 0; context < byContext_.size(); ++context)
+        if (contextMatches(fact, context)) byContext_[context] |= bit;
+      if (!fact.sourceCharacters.empty()) characterConstraints_ |= bit;
+      for (auto character : fact.sourceCharacters) byCharacter_[character] |= bit;
+      if (!fact.glyphNames.empty()) glyphConstraints_ |= bit;
+      for (const auto& name : fact.glyphNames) byGlyphName_[name] |= bit;
+    }
+  }
+
+  std::uint64_t match(const GlyphFactInput& glyph) const {
+    auto result = byContext_[glyphFactContext(glyph)];
+    if (result & characterConstraints_) {
+      const auto it = byCharacter_.find(glyph.sourceCharacter);
+      result &= ~characterConstraints_ | (it != byCharacter_.end() ? it->second : 0);
+    }
+    if (result & glyphConstraints_) {
+      const auto it = byGlyphName_.find(glyph.glyphName);
+      result &= ~glyphConstraints_ | (it != byGlyphName_.end() ? it->second : 0);
+    }
+    return result;
+  }
+
+ private:
+  // Form and subword position are independent of glyph sets and source text.
+  std::array<std::uint64_t, 64> byContext_{};
+  std::unordered_map<int, std::uint64_t> byCharacter_;
+  std::map<std::string, std::uint64_t, std::less<>> byGlyphName_;
+  std::uint64_t characterConstraints_ = 0;
+  std::uint64_t glyphConstraints_ = 0;
+};
+
 std::uint64_t glyphFacts(const GlyphFactInput& glyph,
                          std::span<const DfaFactSource> sourceFacts) {
   if (sourceFacts.size() > 64) {
     throw std::invalid_argument(
         "a declarative-policy catalog cannot contain more than 64 facts");
   }
-  const bool initial = has(glyph.glyphName, ".init");
-  const bool medial = has(glyph.glyphName, ".medi");
-  const bool final = has(glyph.glyphName, ".fina");
-  const bool isolated = has(glyph.glyphName, ".isol");
+  const auto context = glyphFactContext(glyph);
   std::uint64_t result = 0;
   for (std::size_t index = 0; index < sourceFacts.size(); ++index) {
     const auto& fact = sourceFacts[index];
     // Every discriminator the fact declares must hold.
-    if (!formMatches(fact.form, initial, medial, final, isolated)) continue;
-    if (!positionMatches(fact.position, glyph.firstInSubword,
-                         glyph.lastInSubword)) {
-      continue;
-    }
+    if (!contextMatches(fact, context)) continue;
     if (!fact.sourceCharacters.empty() &&
         std::find(fact.sourceCharacters.begin(), fact.sourceCharacters.end(),
                   static_cast<int>(glyph.sourceCharacter)) ==
@@ -349,6 +395,12 @@ std::uint64_t glyphFacts(const GlyphFactInput& glyph,
     result |= std::uint64_t{1} << index;
   }
   return result;
+}
+
+std::uint64_t glyphFacts(const GlyphFactInput& glyph,
+                         const CompiledJustificationCatalog& catalog) {
+  return catalog.compiledFacts ? catalog.compiledFacts->match(glyph)
+                               : glyphFacts(glyph, catalog.facts);
 }
 
 namespace {
@@ -391,6 +443,7 @@ void resolveJustificationGlyphSets(
     if (attachment.excludeMarkGlyphSetRef >= 0) attachment.excludeMarkGlyphNames = expandGlyphSet(resolve, attachment.excludeMarkGlyphSetRef, "excluded marks on " + attachment.name);
     if (attachment.followingMarkGlyphSetRef >= 0) attachment.followingMarkGlyphNames = expandGlyphSet(resolve, attachment.followingMarkGlyphSetRef, "following marks on " + attachment.name);
   }
+  catalog.compiledFacts = std::make_shared<CompiledGlyphFacts>(catalog.facts);
 }
 
 std::vector<ResolvedAttachmentSubstitution> resolveAttachmentSubstitutions(const CompiledJustificationCatalog& catalog, const AttachmentGlyphResolver& resolve) {

@@ -222,10 +222,10 @@ Outline metaPostOutline(const GlyphVis& glyph) {
   for (auto* object = glyph.mpPath(); object; object = object->next) {
     if (object->type != mp_fill_code)
       throw std::runtime_error("Unsupported MetaPost graphic object in " + glyph.name);
-    auto* fill = reinterpret_cast<mp_fill_object*>(object);
-    if (fill->color_model != mp_no_model)
+    auto* fill = object;
+    if (fill->colorModel != mp_no_model)
       throw std::runtime_error("Internal MetaPost fill colors are not supported: " + glyph.name);
-    auto* first = fill->path_p;
+    auto* first = fill->path;
     if (!first) continue;
     Contour contour{{first->x_coord, first->y_coord}};
     auto* knot = first;

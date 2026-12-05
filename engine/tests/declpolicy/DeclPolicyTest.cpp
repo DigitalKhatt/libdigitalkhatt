@@ -1178,6 +1178,22 @@ int main() {
   ok &= expect(glyphFacts({.glyphName = "zain.fina"}, resolved.facts) == 1 &&
                    glyphFacts({.glyphName = "zain.init"}, resolved.facts) == 0,
                "a resolved glyph set is matched by name");
+  glyphSetSource.facts.push_back({.name = "FinalZain", .form = "final",
+                                 .sourceCharacters = {0x0632}, .position = "last"});
+  auto compiledFacts = compileJustificationCatalog(glyphSetSource);
+  resolveJustificationGlyphSets(compiledFacts, [](int) {
+    return std::vector<std::string>{"zain.fina", "behshape.medi"};
+  });
+  for (std::string_view name : {"zain.fina", "behshape.medi", "other.fina", "zain.init"}) {
+    for (char16_t character : {char16_t{0x0632}, char16_t{0x0628}}) {
+      for (bool last : {false, true}) {
+        const GlyphFactInput input{.glyphName = name, .sourceCharacter = character,
+                                   .lastInSubword = last};
+        ok &= expect(glyphFacts(input, compiledFacts) == glyphFacts(input, compiledFacts.facts),
+                     "compiled facts preserve glyph-name, source-character, form and position tests");
+      }
+    }
+  }
 
   // The declarative form of applyAlternate, built as the parser would emit it.
   const DfaTargetSource self{};

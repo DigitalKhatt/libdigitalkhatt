@@ -51,6 +51,7 @@ class Automedina {
   std::unordered_set<std::uint16_t> regexptoUnicode(const std::string& regexp);
 
   std::unordered_map<std::string, GlyphVis>& glyphs;
+  GlyphVis& setSourceGlyph(std::string name, MPGlyphPtr picture = {});
   virtual ~Automedina();
 
   virtual Lookup* getLookup(std::string lookupName) = 0;

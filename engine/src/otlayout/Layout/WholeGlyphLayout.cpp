@@ -59,7 +59,7 @@ void outline(const GlyphVis& glyph,Bytes& out) {
   Bytes contours; unsigned count=0;
   for (auto* object=glyph.mpPath();object;object=object->next) {
     if (object->type!=mp_fill_code) continue;
-    auto* start=reinterpret_cast<mp_fill_object*>(object)->path_p;
+    auto* start=object->path;
     if (!start) continue;
     ++count;
     contours.f32(start->x_coord);contours.f32(start->y_coord);

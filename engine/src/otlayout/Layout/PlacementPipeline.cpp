@@ -33,7 +33,7 @@ void PlacementPipeline::collectCollisions(const std::vector<LineLayoutInfo>& pag
       auto found = collisionGeometry_.find(outline);
       if (found == collisionGeometry_.end())
         found = collisionGeometry_.emplace(outline, geometry::buildConvexPartsFromCubics(
-                                                        geometry::getGlyphCubic(outline->copiedPath), geometry::CUBIC_FLATNESS_TOLERANCE))
+                                                        geometry::getGlyphCubic(outline->mpPath()), geometry::CUBIC_FLATNESS_TOLERANCE))
                     .first;
       x -= positioned.x_advance * line.horizontalScale();
       const double px = x + positioned.x_offset * line.horizontalScale();
@@ -98,7 +98,7 @@ PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
       auto& geometryCache = geometry_[collisionMark];
       auto geom = geometryCache.find(outline);
       if (geom == geometryCache.end()) {
-        auto cubics = geometry::getGlyphCubic(outline->copiedPath);
+        auto cubics = geometry::getGlyphCubic(outline->mpPath());
         auto polygons = buildGlyphCollisionGeometry(cubics, collisionMark);
         // fontSize already includes emScale; multiplying it twice makes the
         // solver's ink disagree with the exported PDF at other font sizes.

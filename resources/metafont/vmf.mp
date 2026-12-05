@@ -60,16 +60,24 @@ def GlyphTypeComponent = 4 enddef;
 def GlyphTypeColored = 5 enddef;
 def GlyphTypeTemp = 6 enddef;
 
+% glyphParamRange[n] is the optional (minimum, maximum) for params[n].
+% Only bounds belonging to the outer glyph are published at shipout.
+newinternal vmfGlyphDepth;
+
 alternatechar := 983040;
 
 def generateAlternate(suffix macroname)(suffix params) =
-beginchar(alternatechar,983040,-1,-1,-1);charlt:=params0;charrt:=params1;macroname(params);endchar;
+beginchar(alternatechar,alternatechar,-1,-1,-1);charlt:=params0;charrt:=params1;macroname(params);endchar;
 enddef;
 
 primarydef w ?? d = if known w : w else : d fi enddef;
 
 def makechardef(suffix name)(expr c,w_sharp,g_type)(text t) =
   vardef name$(suffix params) =
+    if (vmfGlyphDepth > 0) or ((charname <> str name) and (charname <> "alternatechar")):
+      save glyphParamRange; pair glyphParamRange[];
+    fi
+    interim vmfGlyphDepth := vmfGlyphDepth + 1;
     interim lefttatweel := params0 ?? 0;
     interim righttatweel := params1 ?? 0;
     t
@@ -96,6 +104,8 @@ enddef;
 def beginchar(suffix name)(expr c,w_sharp,g_type,d_sharp) =
  clearxy;
  begingroup
+ interim vmfGlyphDepth := 0;
+ save glyphParamRange; pair glyphParamRange[];
  originalglyph := ""; coloredglyph:="";
  glyphtype:= if g_type = -1 : GlyphTypeBase else: g_type fi;
  unicode:=if known c: byte c else: -1 fi;
@@ -239,7 +249,7 @@ def endchar =
 
   if known params100 :
     if params100 <> 0 :
-      charcode := 983040;
+      charcode := alternatechar;
       originalglyph := charname;
       charname := "alternatechar";
       scalex_ := params100/100;

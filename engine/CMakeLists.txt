@@ -375,6 +375,15 @@ if(NOT EMSCRIPTEN)
 endif()
 
 if(BUILD_TESTING AND NOT EMSCRIPTEN)
+  add_executable(digitalkhatt_test_glyph_shipout tests/project/GlyphShipoutTest.cpp)
+  target_link_libraries(digitalkhatt_test_glyph_shipout PRIVATE digitalkhatt::otlayout)
+  add_test(NAME digitalkhatt.glyph_shipout COMMAND digitalkhatt_test_glyph_shipout
+    "${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
+  if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
+    add_dependencies(digitalkhatt_test_glyph_shipout madina_font)
+    add_test(NAME digitalkhatt.shipped_parameter_ranges COMMAND digitalkhatt_test_glyph_shipout
+      "${DIGITALKHATT_ENGINE_RESOURCES}/metafont" "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
+  endif()
   add_executable(digitalkhatt_test_glyph_sources tests/project/GlyphSourcesTest.cpp)
   target_link_libraries(digitalkhatt_test_glyph_sources PRIVATE digitalkhatt::otlayout)
   add_test(NAME digitalkhatt.glyph_sources COMMAND digitalkhatt_test_glyph_sources)

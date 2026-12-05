@@ -64,8 +64,7 @@ std::u16string utf8ToUtf16(std::string_view utf8) {
   return result;
 }
 
-std::string componentName(const char* postScript) {
-  std::string name = postScript ? postScript : "";
+std::string componentName(std::string name) {
   if (const auto comma = name.find(','); comma != std::string::npos) {
     name.resize(comma);
   }
@@ -336,7 +335,7 @@ void ToOpenType::setGIds() {
   std::map<std::uint16_t, std::string> glyphNamePerCode;
   std::map<std::uint16_t, std::uint16_t> unicodeToGlyphCode;
   std::map<std::uint16_t, OtLayout::GDEFClasses> glyphGlobalClasses;
-  std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> tempGlyphs;
+  decltype(ot_layout->tempGlyphs) tempGlyphs;
   std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> addedGlyphs;
   std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> substEquivGlyphs;
 
@@ -401,13 +400,8 @@ void ToOpenType::setGIds() {
     glyphGlobalClasses.emplace(newCodes.at(oldCode), glyphClass);
   }
 
-  for (std::pair<int, std::unordered_map<GlyphParameters, GlyphVis*>> element : ot_layout->tempGlyphs) {
-    if (!newCodes.contains(element.first)) {
-      throw new std::runtime_error("Code " + std::to_string(element.first) + " not found");
-    }
-
-    tempGlyphs.insert({newCodes.at(element.first), element.second});
-  }
+  for (const auto& [code, instances] : ot_layout->tempGlyphs)
+    tempGlyphs.try_emplace(newCodes.at(code));
 
   for (std::pair<int, std::unordered_map<GlyphParameters, GlyphVis*>> element : ot_layout->addedGlyphs) {
     if (!newCodes.contains(element.first)) {
@@ -458,7 +452,13 @@ void ToOpenType::setGIds() {
   ot_layout->glyphCodePerName = glyphCodePerName;
   ot_layout->glyphNamePerCode = glyphNamePerCode;
   ot_layout->unicodeToGlyphCode = unicodeToGlyphCode;
-  ot_layout->tempGlyphs = tempGlyphs;
+  // Rekey whole caches so pointers to the in-place glyphs survive renumbering.
+  for (auto& [code, instances] : ot_layout->tempGlyphs) {
+    const auto newCode = newCodes.at(code);
+    for (auto& [coordinates, glyph] : instances) glyph.sourceGlyphCode = newCode;
+    tempGlyphs.at(newCode).swap(instances);
+  }
+  ot_layout->tempGlyphs.swap(tempGlyphs);
   ot_layout->addedGlyphs = addedGlyphs;
   ot_layout->substEquivGlyphs = substEquivGlyphs;
 
@@ -1030,11 +1030,11 @@ digitalkhatt::ByteBuffer ToOpenType::post() {
 
   return data;
 }
-void ToOpenType::dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, mp_graphic_object** body, double& currentx, double& currenty, PathLimits& pathLimits, ContourLimits& contourLimits) {
-  mp_fill_object* fill = (mp_fill_object*)*body;
+void ToOpenType::dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, const MPGraphic** body, double& currentx, double& currenty, PathLimits& pathLimits, ContourLimits& contourLimits) {
+  const MPGraphic* fill = *body;
   if (isComponentsEnabled) {
-    if (fill->pre_script && strcmp(fill->pre_script, "begincomponent") == 0) {
-      const auto name = componentName(fill->post_script);
+    if (fill->preScript == "begincomponent") {
+      const auto name = componentName(fill->postScript);
       GlyphVis& compGlyph = ot_layout->glyphs[name];
 
       if (subrByGlyph.contains(compGlyph.charcode)) {
@@ -1049,21 +1049,21 @@ void ToOpenType::dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, mp_gr
         }
 
         if (subrByGlyphInfo.regionIndexesArrayIndex == -1 || mainGlyphregionIndexesArrayIndex == subrByGlyphInfo.regionIndexesArrayIndex) {
-          *body = (*body)->next;
+          *body = (*body)->nextPaint();
           contourLimits.setNext();
-          while ((*body)->type != mp_stroked_code || ((mp_stroked_object*)*body)->pre_script == nullptr || strcmp(((mp_stroked_object*)*body)->pre_script, "endcomponent")) {
-            *body = (*body)->next;
+          while ((*body)->type != mp_stroked_code || (*body)->preScript != "endcomponent") {
+            *body = (*body)->nextPaint();
             contourLimits.setNext();
           }
 
-          mp_stroked_object* stroked_ob = (mp_stroked_object*)*body;
+          const MPGraphic* stroked_ob = *body;
 
-          if (stroked_ob == nullptr || stroked_ob->path_p == nullptr) {
+          if (stroked_ob == nullptr || stroked_ob->path == nullptr) {
             throw new std::runtime_error("ERROR");
           }
 
-          auto initPosX = stroked_ob->path_p->x_coord;
-          auto initPosY = stroked_ob->path_p->y_coord;
+          auto initPosX = stroked_ob->path->x_coord;
+          auto initPosY = stroked_ob->path->y_coord;
           auto dx = initPosX - currentx;
           auto dy = initPosY - currenty;
 
@@ -1072,14 +1072,14 @@ void ToOpenType::dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, mp_gr
           if (contourLimits.contours.size() > 0) {
             PathLimits compPathLimits;
             for (auto contour : contourLimits.contours) {
-              stroked_ob = (mp_stroked_object*)contour;
-              if (stroked_ob == nullptr || stroked_ob->path_p == nullptr) {
+              stroked_ob = contour;
+              if (stroked_ob == nullptr || stroked_ob->path == nullptr) {
                 throw new std::runtime_error("ERROR");
               }
               compPathLimits.currentx.deltas.push_back(
-                  stroked_ob->path_p->x_coord);
+                  stroked_ob->path->x_coord);
               compPathLimits.currenty.deltas.push_back(
-                  stroked_ob->path_p->y_coord);
+                  stroked_ob->path->y_coord);
             }
             auto deltaX = compPathLimits.currentx - pathLimits.currentx - dx;
             auto deltaY = compPathLimits.currenty - pathLimits.currenty - dy;
@@ -1112,7 +1112,7 @@ void ToOpenType::dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, mp_gr
     }
   }
 
-  auto path = fill->path_p;
+  auto path = fill->path;
 
   mp_gr_knot p, q;
   PathLimits pLimits, qLimits;
@@ -1206,7 +1206,7 @@ digitalkhatt::ByteBuffer ToOpenType::charString(
     GlyphVis& glyph, bool colored, bool iscff2, std::vector<Layer>& layers,
     double& currentx, double& currenty, ToOpenType::ContourLimits contourLimits,
     PathLimits& pathlimits) {
-  auto body = glyph.copiedPath;
+  auto body = glyph.mpPath();
   digitalkhatt::ByteBuffer data;
 
   Color ayablue = Color{255, 240, 220, 255};
@@ -1221,14 +1221,14 @@ digitalkhatt::ByteBuffer ToOpenType::charString(
       switch (body->type) {
         case mp_fill_code: {
           digitalkhatt::ByteBuffer layerArray;
-          mp_fill_object* fillobject = (mp_fill_object*)body;
+          const MPGraphic* fillobject = body;
 
           if (!colored) {
             if (iscff2) {
               pathlimits.knots.clear();
               for (auto contour : contourLimits.contours) {
                 if (contour != nullptr) {
-                  pathlimits.knots.push_back(((mp_fill_object*)contour)->path_p);
+                  pathlimits.knots.push_back(contour->path);
                 } else {
                   pathlimits.knots.push_back(nullptr);
                 }
@@ -1248,11 +1248,11 @@ digitalkhatt::ByteBuffer ToOpenType::charString(
             dumpPath(glyph, newGlyphArray, &body, tempx, tempy, tempPathLimits, contourLimits);
             layer.charString = newGlyphArray;
 
-            if (fillobject->color_model == mp_rgb_model) {
+            if (fillobject->colorModel == mp_rgb_model) {
               layer.color.red = toInt(fillobject->color.a_val * 255);
               layer.color.green = toInt(fillobject->color.b_val * 255);
               layer.color.blue = toInt(fillobject->color.c_val * 255);
-            } else if (fillobject->color_model == mp_no_model) {
+            } else if (fillobject->colorModel == mp_no_model) {
               layer.color.foreground = true;
             }
             layers.push_back(std::move(layer));
@@ -1263,7 +1263,7 @@ digitalkhatt::ByteBuffer ToOpenType::charString(
         default:
           break;
       }
-      body = body->next;
+      body = body->nextPaint();
       contourLimits.setNext();
 
     } while (body != nullptr);
@@ -1316,7 +1316,7 @@ digitalkhatt::ByteBuffer ToOpenType::charStrings(bool iscff2) {
             for (auto regionIndex : regionIndexes) {
               auto& parameters = glyphParametersByRegion[regionIndex];
               auto alternate = glyph.getAlternate(parameters);
-              contourLimits.contours.push_back(alternate->copiedPath);
+              contourLimits.contours.push_back(alternate->mpPath());
             }
           }
         }
@@ -1847,20 +1847,20 @@ void ToOpenType::generateComponents() {
   std::set<std::string> components;
 
   for (const auto& [code, glyph] : glyphs) {
-    auto body = glyph->copiedPath;
+    auto body = glyph->mpPath();
 
     if (!body) continue;
 
     do {
       switch (body->type) {
         case mp_fill_code: {
-          mp_fill_object* fillobject = (mp_fill_object*)body;
-          if (fillobject->pre_script && strcmp(fillobject->pre_script, "begincomponent") == 0) {
-            components.insert(componentName(fillobject->post_script));
+          const MPGraphic* fillobject = body;
+          if (fillobject->preScript == "begincomponent") {
+            components.insert(componentName(fillobject->postScript));
           }
         }
       }
-      body = body->next;
+      body = body->nextPaint();
     } while (body != nullptr);
   }
 
@@ -1886,7 +1886,7 @@ void ToOpenType::generateComponents() {
         for (auto regionIndex : regionIndexes) {
           auto& parameters = glyphParametersByRegion[regionIndex];
           auto alternate = glyph.getAlternate(parameters);
-          contourLimits.contours.push_back(alternate->copiedPath);
+          contourLimits.contours.push_back(alternate->mpPath());
         }
       }
     }
@@ -2401,6 +2401,6 @@ digitalkhatt::ByteBuffer ItemVariationStore::getOpenTypeTable() {
 
 void ToOpenType::ContourLimits::setNext() {
   for (int i = 0; i < contours.size(); i++) {
-    contours[i] = contours[i]->next;
+    contours[i] = contours[i]->nextPaint();
   }
 }

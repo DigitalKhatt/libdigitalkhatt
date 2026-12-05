@@ -53,12 +53,12 @@ std::string actualText(TextView text) {
   out << "> >> BDC\n";
   return out.str();
 }
-std::string edgePath(const mp_graphic_object* body) {
+std::string edgePath(const MPGraphic* body, const MPGraphic* end = nullptr) {
   std::ostringstream out;
   out << std::fixed << std::setprecision(3);
-  for (auto* object = body; object; object = object->next) {
+  for (auto* object = body; object != end; object = object->next) {
     if (object->type != mp_fill_code && object->type != mp_stroked_code) continue;
-    auto* first = reinterpret_cast<const mp_fill_object*>(object)->path_p;
+    auto* first = object->path;
     if (!first) continue;
     out << first->x_coord << ' ' << first->y_coord << " m\n";
     auto* p = first;
@@ -72,19 +72,17 @@ std::string edgePath(const mp_graphic_object* body) {
   }
   return out.str();
 }
-std::string coloredEdges(const mp_graphic_object* body) {
+std::string coloredEdges(const MPGraphic* body) {
   std::string foreground;
   std::ostringstream out;
   out << std::fixed << std::setprecision(6);
   for (auto* object = body; object; object = object->next) {
     if (object->type != mp_fill_code) continue;
-    const auto* fill = reinterpret_cast<const mp_fill_object*>(object);
+    const auto* fill = object;
     // Generate this fill alone; colors are separated, while foreground paths
     // share a fill operation to preserve holes, as in the editor writer.
-    auto one = *fill;
-    one.next = nullptr;
-    const auto path = edgePath(reinterpret_cast<const mp_graphic_object*>(&one));
-    if (fill->color_model == mp_rgb_model)
+    const auto path = edgePath(fill, fill->next);
+    if (fill->colorModel == mp_rgb_model)
       out << fill->color.a_val << ' ' << fill->color.b_val << ' ' << fill->color.c_val << " rg\n" << path << "f\n";
     else foreground += path;
   }

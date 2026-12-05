@@ -37,6 +37,8 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 
 #include "metafont.h"
 
@@ -245,7 +247,8 @@ static hb_position_t floatToHarfBuzzPosition(double value) {
 static hb_position_t getGlyphHorizontalAdvance(hb_font_t* hbFont, void* fontData, hb_codepoint_t glyph, GlyphParameters parameters, void* userData) {
   OtLayout* layout = reinterpret_cast<OtLayout*>(fontData);
 
-  if (!layout->glyphNamePerCode.contains(glyph)) {
+  const auto glyphName = layout->glyphNamePerCode.find(glyph);
+  if (glyphName == layout->glyphNamePerCode.end()) {
     // std::cout << "Glyph " << glyph << " not found" << std::endl;
     return 0;
   }
@@ -253,9 +256,7 @@ static hb_position_t getGlyphHorizontalAdvance(hb_font_t* hbFont, void* fontData
   if (layout->glyphGlobalClasses[glyph] == OtLayout::MarkGlyph) {
     return 0;
   } else {
-    const auto& name = layout->glyphNamePerCode[glyph];
-
-    GlyphVis* pglyph = &layout->glyphs[name];
+    GlyphVis* pglyph = &layout->glyphs[glyphName->second];
 
     if (!parameters.isDefault()) {
       pglyph = layout->getAlternate(pglyph->charcode, parameters);
@@ -800,15 +801,8 @@ GlyphVis* OtLayout::getGlyph(const GlyphLayoutInfo& glyph) {
 }
 
 GlyphVis* OtLayout::getGlyph(int code) {
-  GlyphVis* curr = nullptr;
-
-  if (glyphNamePerCode.contains(code)) {
-    const auto& baseGlyphName = glyphNamePerCode[code];
-
-    curr = &glyphs[baseGlyphName];
-  }
-
-  return curr;
+  const auto name = glyphNamePerCode.find(code);
+  return name == glyphNamePerCode.end() ? nullptr : &glyphs[name->second];
 }
 
 ResolvedGlyphInstance OtLayout::resolveGlyphInstance(int code) {
@@ -1179,12 +1173,39 @@ OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType)
       throw std::runtime_error("font_create failed for " + ff);
     }
   }
+  collectGlyphRanges();
   nuqta();
 
   toOpenType = new ToOpenType(this);
 
   toOpenType->populateGlyphs();
 }
+void OtLayout::collectGlyphRanges() {
+  struct Entry { const GlyphVis* glyph; ValueLimits limits; };
+  std::vector<Entry> shipped;
+  for (const auto& [name, glyph] : glyphs) {
+    ValueLimits limits;
+    bool expandable = false;
+    for (const auto& range : glyph.parameterRanges()) {
+      if (range.index == 0) {
+        limits.minLeft = range.minimum;
+        limits.maxLeft = range.maximum;
+        expandable = true;
+      } else if (range.index == 1) {
+        limits.minRight = range.minimum;
+        limits.maxRight = range.maximum;
+        expandable = true;
+      }
+    }
+    if (expandable) shipped.push_back({&glyph, limits});
+  }
+  // Font plugins iterate this map when allocating alternate IDs, so keep insertion reproducible.
+  std::sort(shipped.begin(), shipped.end(), [](const Entry& a, const Entry& b) {
+    return std::tie(a.glyph->charcode, a.glyph->name) < std::tie(b.glyph->charcode, b.glyph->name);
+  });
+  for (const auto& entry : shipped) expandableGlyphs.try_emplace(entry.glyph->name, entry.limits);
+}
+
 OtLayout::~OtLayout() {
   for (auto lookup : lookups) {
     delete lookup;
@@ -1194,10 +1215,6 @@ OtLayout::~OtLayout() {
   delete face;
   delete automedina;
   delete toOpenType;
-}
-
-mp_graphic_object* OtLayout::copyEdgeBody(mp_graphic_object* source) const {
-  return font->copyBody(source);
 }
 
 void OtLayout::setDisabled(Lookup* lookup) {
@@ -1233,20 +1250,15 @@ void OtLayout::generateSubstEquivGlyphsLegacy() {
 }
 
 void OtLayout::clearAlternates() {
-  for (auto& glyph : tempGlyphs) {
-    for (auto& path : glyph.second) {
-      delete path.second;
+  for (const auto& [code, instances] : tempGlyphs) {
+    const auto equiv = substEquivGlyphs.find(code);
+    if (equiv != substEquivGlyphs.end()) {
+      std::erase_if(equiv->second, [&](const auto& entry) {
+        const auto found = instances.find(entry.first);
+        return found != instances.end() && &found->second == entry.second;
+      });
     }
-    // glyph.second.clear();
   }
-  /*
-  for (auto& glyph : nojustalternatePaths) {
-    for (auto& path : glyph.second) {
-      delete path.second;
-    }
-    //glyph.second.clear();
-  }*/
-
   tempGlyphs.clear();
 }
 
@@ -3241,6 +3253,12 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
     if (!std::isfinite(parameters.value(axis)))
       throw std::invalid_argument("Glyph parameter is not finite");
 
+  for (const auto& range : sourceGlyph->parameterRanges()) {
+    if (range.index < 2) continue; // The justification map below also supports native font plugins.
+    const auto axis = axisRegistry.findMetaPostIndex(range.index);
+    if (axis != digitalkhatt::NoGlyphAxis && parameters.value(axis) != 0)
+      parameters.set(axis, std::clamp(parameters.value(axis), range.minimum, range.maximum));
+  }
   const auto expandable = expandableGlyphs.find(sourceGlyph->name);
   if (expandable != expandableGlyphs.end()) {
     const auto& limits = expandable->second;
@@ -3254,11 +3272,13 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
     return sourceGlyph;
   }
 
-  const auto findCached = [&](const auto& cache) -> GlyphVis* {
+  const auto findCached = [&](auto& cache) -> GlyphVis* {
     const auto glyphsForSource = cache.find(stableSourceCode);
     if (glyphsForSource == cache.end()) return nullptr;
     const auto found = glyphsForSource->second.find(parameters);
-    return found == glyphsForSource->second.end() ? nullptr : found->second;
+    if (found == glyphsForSource->second.end()) return nullptr;
+    if constexpr (std::is_pointer_v<decltype(found->second)>) return found->second;
+    else return &found->second;
   };
   const auto rememberEquivalent = [&](GlyphVis* glyph) {
     if (recordSubstitutionEquivalent)
@@ -3268,38 +3288,21 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
   if (recordSubstitutionEquivalent)
     if (auto* equivalent = findCached(substEquivGlyphs)) return equivalent;
 
-  auto& cache = addToFont ? addedGlyphs : tempGlyphs;
-  if (auto* cached = findCached(cache)) {
+  if (auto* cached = addToFont ? findCached(addedGlyphs) : findCached(tempGlyphs)) {
     rememberEquivalent(cached);
     return cached;
   }
 
-  std::vector<std::pair<unsigned, double>> axisValues;
-  axisValues.reserve(axisRegistry.axes().size());
-  for (digitalkhatt::GlyphAxisId i = 0; i < axisRegistry.axes().size(); ++i)
-    axisValues.emplace_back(axisRegistry.axes()[i].metaPostIndex, parameters.value(i));
-
   const auto customSource = automedina->addedGlyphs.find(sourceGlyph->name);
-  if (customSource != automedina->addedGlyphs.end()) {
-    font->generateAlternate(sourceGlyph->name, axisValues,
-                            customSource->second, AlternateScratchCode);
-  } else if (!font->hasGlyph(sourceGlyph->name)) {
-    return sourceGlyph;
-  } else {
-    font->generateAlternate(sourceGlyph->name, axisValues, {},
-                            AlternateScratchCode);
-  }
-
-  auto* edge = font->edge(AlternateScratchCode);
-  if (edge == nullptr)
-    throw std::runtime_error("MetaPost did not generate alternate for " +
-                             sourceGlyph->name);
+  std::string_view source;
+  if (customSource != automedina->addedGlyphs.end()) source = customSource->second;
+  else if (!font->hasGlyph(sourceGlyph->name)) return sourceGlyph;
 
   GlyphVis* alternateGlyph = nullptr;
 
   if (!addToFont) {
-    alternateGlyph = new GlyphVis{this, edge};
-    alternateGlyph->expanded = true;
+    auto& instances = tempGlyphs[stableSourceCode];
+    alternateGlyph = &instances.try_emplace(parameters, this, sourceGlyph->name, parameters, source).first->second;
   } else {
     if (!glyphNamePerCode.empty() &&
         glyphNamePerCode.rbegin()->first ==
@@ -3308,16 +3311,16 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
     const std::uint16_t newGlyphCode =
         glyphNamePerCode.empty() ? 0 : glyphNamePerCode.rbegin()->first + 1;
 
-    const std::string name =
+    std::string name =
         std::format("{}.added_{}", sourceGlyph->name, newGlyphCode);
-
-    auto& insertedGlyph =
-        glyphs.insert_or_assign(name, GlyphVis(this, edge)).first->second;
-
-    alternateGlyph = &insertedGlyph;
+    auto entry = glyphs.try_emplace(name, this, sourceGlyph->name, parameters, source);
+    while (!entry.second) {
+      name += '_';
+      entry = glyphs.try_emplace(name, this, sourceGlyph->name, parameters, source);
+    }
+    alternateGlyph = &entry.first->second;
     alternateGlyph->charcode = newGlyphCode;
     alternateGlyph->name = name;
-    alternateGlyph->expanded = true;
     alternateGlyph->isAlternate = true;
     alternateGlyph->originalglyph = sourceGlyph->name;
     glyphNamePerCode[newGlyphCode] = name;
@@ -3350,13 +3353,12 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
           break;
       }
     }
+    addedGlyphs[stableSourceCode].try_emplace(parameters, alternateGlyph);
   }
 
   // Store the current layout code; the OpenType exporter remaps this
   // provenance field whenever it renumbers glyphs again.
   alternateGlyph->sourceGlyphCode = stableSourceCode;
-  alternateGlyph->parameters = parameters;
-  cache[stableSourceCode].try_emplace(parameters, alternateGlyph);
   rememberEquivalent(alternateGlyph);
 
   return alternateGlyph;

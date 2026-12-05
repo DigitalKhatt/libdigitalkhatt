@@ -6,7 +6,7 @@
 #include <limits>
 #include <vector>
 
-struct mp_graphic_object;
+struct MPGraphic;
 
 namespace geometry {
 
@@ -234,7 +234,7 @@ GeometrySet buildPolyFromCubics(const GlyphCubic& g, double tau);
 
 AABB computeAABB(const Poly& P);
 
-GlyphCubic getGlyphCubic(mp_graphic_object* body);
+GlyphCubic getGlyphCubic(const MPGraphic* body);
 
 inline bool overlapAABB(const AABB& a, const AABB& b) {
   return !(a.maxx < b.minx || a.minx > b.maxx ||

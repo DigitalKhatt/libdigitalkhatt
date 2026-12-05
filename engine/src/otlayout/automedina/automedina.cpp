@@ -34,6 +34,20 @@ std::optional<std::uint16_t> parseHexUInt16(std::string_view text) {
 
 Automedina::~Automedina() {}  // not inline
 
+GlyphVis& Automedina::setSourceGlyph(std::string name, MPGlyphPtr picture) {
+  OtLayout* layout = picture ? m_layout : nullptr;
+  auto [entry, inserted] = glyphs.try_emplace(std::move(name), layout, std::move(picture));
+  if (inserted) return entry->second;
+  // Keep the previous picture alive if constructing its replacement fails.
+  auto previous = glyphs.extract(entry);
+  try {
+    return glyphs.try_emplace(previous.key(), layout, std::move(picture)).first->second;
+  } catch (...) {
+    glyphs.insert(std::move(previous));
+    throw;
+  }
+}
+
 void Automedina::prepareAnchorResolution() {
   anchorClassCache_.clear();
 }

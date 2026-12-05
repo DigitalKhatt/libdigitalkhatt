@@ -5,12 +5,14 @@ project(mplib C CXX)
 set(AddedFiles
     AddedFiles/newmp.c
     AddedFiles/newmp.h
+    AddedFiles/glyphoutput.h
 )
 
 source_group("AddedFiles" FILES ${AddedFiles})
 
 set(Header_Files
     MPFont.h
+    MPGlyph.h
     avl.h
     decContext.h
     decNumber.h
@@ -32,6 +34,7 @@ source_group("Header Files" FILES ${Header_Files})
 
 set(Source_Files
     MPFont.cpp
+    MPGlyph.cpp
     avl.c
     decContext.c
     decNumber.c

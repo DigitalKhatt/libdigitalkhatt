@@ -40,7 +40,7 @@ class GlyphVis;
 class ToOpenType;
 struct Subtable;
 struct MarkBaseSubtable;
-struct mp_graphic_object;
+struct MPGraphic;
 
 struct hb_buffer_t;
 
@@ -338,7 +338,6 @@ class OtLayout {
   std::optional<Point> getMarkAnchor(const GlyphVis& glyph, const MarkBaseSubtable& subtable, std::string_view className, const GlyphParameters& parameters) const;
 
   digitalkhatt::ByteBuffer getCmap();
-  mp_graphic_object* copyEdgeBody(mp_graphic_object* source) const;
 
   ToOpenType* toOpenType = nullptr;
 
@@ -384,6 +383,7 @@ class OtLayout {
   const digitalkhatt::justify::FeatureJustificationLayout::JustificationTraceCallback& justificationTraceCallback() const { return justificationTraceCallback_; }
 
  private:
+  void collectGlyphRanges();
   // void evaluateImport();
   // void prepareJSENgine();
 
@@ -404,7 +404,7 @@ class OtLayout {
   // disabled state by name so it survives those reparses during font export.
   std::unordered_set<std::string> disabledLookups;
 
-  std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> tempGlyphs;
+  std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis>> tempGlyphs;
   GlyphInstanceStore instanceStore;
   static hb_bool_t glyphInstanceCallback(hb_font_t* font, hb_glyph_instance_operation_t operation, hb_glyph_info_t* info, void* payload, void* userData);
   std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> addedGlyphs;

@@ -342,9 +342,12 @@ struct CompiledLineRecipe {
   std::vector<LinePolicyStep> steps;
 };
 
+class CompiledGlyphFacts;
+
 struct CompiledJustificationCatalog {
   std::string name;
   std::vector<DfaFactSource> facts;
+  std::shared_ptr<const CompiledGlyphFacts> compiledFacts;
   std::vector<FixedSlotRule> rules;
   std::vector<JustificationActionBinding> actions;
   std::vector<SelectionPolicy> selections;
@@ -398,6 +401,8 @@ struct GlyphFactInput {
 
 std::uint64_t glyphFacts(const GlyphFactInput& glyph,
                          std::span<const DfaFactSource> facts);
+std::uint64_t glyphFacts(const GlyphFactInput& glyph,
+                         const CompiledJustificationCatalog& catalog);
 
 CompiledJustificationCatalog compileJustificationCatalog(
     const JustificationDfaSource& source, const GlyphAxisRegistry& axes = {});

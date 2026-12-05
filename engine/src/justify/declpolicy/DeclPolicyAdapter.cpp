@@ -121,7 +121,7 @@ vector<FixedSlotGlyphInput> prepareFixedSlotGlyphs(const LineTextInfo& lineTextI
                                  lineTextInfo.lineText[characterIndex],
                              .firstInSubword = location.firstInSubword,
                              .lastInSubword = location.lastInSubword},
-                            catalog.facts),
+                            catalog),
         .wordIndex = location.wordIndex,
         .subwordIndex = location.subwordIndex,
         .baseIndex = location.baseIndex,
@@ -689,7 +689,7 @@ bool continuationOpportunityValid(const LineTextInfo& text, const JustInfo& info
     const auto glyph = continuationGlyphState(text, info, opportunity.candidate.wordIndex, slot.indexInLine);
     if (!glyph) return false;
     const auto name = info.layout->recognitionGlyphName(info.font, glyph->codepoint);
-    facts.push_back(glyphFacts({.glyphName = name, .sourceCharacter = text.lineText.at(slot.indexInLine), .firstInSubword = slot.baseIndex == 0, .lastInSubword = slot.baseIndex == opportunity.candidate.context.back().baseIndex}, info.catalog->facts));
+    facts.push_back(glyphFacts({.glyphName = name, .sourceCharacter = text.lineText.at(slot.indexInLine), .firstInSubword = slot.baseIndex == 0, .lastInSubword = slot.baseIndex == opportunity.candidate.context.back().baseIndex}, *info.catalog));
   }
   const auto matches = info.catalog->dfa->match(facts);
   return std::any_of(matches.begin(), matches.end(), [&](const auto& match) { return match.ruleId == opportunity.candidate.rule && match.first == static_cast<std::size_t>(opportunity.candidate.matchOffset); });

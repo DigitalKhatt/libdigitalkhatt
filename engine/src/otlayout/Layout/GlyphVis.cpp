@@ -12,56 +12,7 @@
 #include <utility>
 
 #include "automedina/automedina.h"
-#include "metafont.h";
-
-GlyphVis::GlyphVis() {
-  m_otLayout = nullptr;
-  copiedPath = nullptr;
-}
-
-GlyphVis::~GlyphVis() {
-  if (copiedPath) {
-    mp_graphic_object *p, *q;
-
-    p = copiedPath;
-    while (p != NULL) {
-      q = p->next;
-      mp_gr_toss_object(p);
-      p = q;
-    }
-  }
-}
-GlyphVis::GlyphVis(const GlyphVis& other) {
-  name = other.name;
-  originalglyph = other.originalglyph;
-  sourceGlyphCode = other.sourceGlyphCode;
-  coloredglyph = other.coloredglyph;
-  glyphtype = other.glyphtype;
-  charcode = other.charcode;
-  unicode = other.unicode;
-  width = other.width;
-  height = other.height;
-  depth = other.depth;
-  charlt = other.charlt;
-  charrt = other.charrt;
-  parameters = other.parameters;
-  bbox = other.bbox;
-  leftAnchor = other.leftAnchor;
-  rightAnchor = other.rightAnchor;
-  anchors = other.anchors;
-  matrix = other.matrix;
-
-  m_otLayout = other.m_otLayout;
-  if (other.copiedPath) {
-    copiedPath = m_otLayout->copyEdgeBody(other.copiedPath);
-  } else {
-    copiedPath = nullptr;
-  }
-
-  expanded = other.expanded;
-
-  isAlternate = other.isAlternate;
-}
+#include "metafont.h"
 
 bool GlyphVis::isColored() {
   return glyphtype == GlyphType::GlyphTypeColored;
@@ -91,96 +42,72 @@ GlyphVis* GlyphVis::getAlternate(GlyphParameters parameters) {
   }
 }
 
-GlyphVis::GlyphVis(GlyphVis&& other) noexcept : GlyphVis() {
-  swap(other);
-}
-
-GlyphVis& GlyphVis::operator=(GlyphVis other) {
-  swap(other);
-  return *this;
-}
-
-void GlyphVis::swap(GlyphVis& other) noexcept {
-  using std::swap;
-  swap(name, other.name);
-  swap(originalglyph, other.originalglyph);
-  swap(sourceGlyphCode, other.sourceGlyphCode);
-  swap(coloredglyph, other.coloredglyph);
-  swap(glyphtype, other.glyphtype);
-  swap(charcode, other.charcode);
-  swap(unicode, other.unicode);
-  swap(width, other.width);
-  swap(height, other.height);
-  swap(depth, other.depth);
-  swap(charlt, other.charlt);
-  swap(charrt, other.charrt);
-  swap(parameters, other.parameters);
-  swap(bbox, other.bbox);
-  swap(leftAnchor, other.leftAnchor);
-  swap(rightAnchor, other.rightAnchor);
-  swap(copiedPath, other.copiedPath);
-  swap(anchors, other.anchors);
-  swap(matrix, other.matrix);
-  swap(expanded, other.expanded);
-  swap(isAlternate, other.isAlternate);
-  swap(m_otLayout, other.m_otLayout);
-}
-
 bool GlyphVis::isAyaNumber() {
   return (charcode >= Automedina::AyaNumberCode && charcode <= Automedina::AyaNumberCode + 286);
 }
-GlyphVis::GlyphVis(OtLayout* otLayout, const mp_edge_object* edge) {
-  m_otLayout = otLayout;
+GlyphVis::GlyphVis(OtLayout* otLayout, MPGlyphPtr edge)
+    : sourcePicture_(std::move(edge)), m_otLayout(otLayout) {
+  if (sourcePicture_) readPicture(*sourcePicture_);
+}
 
-  this->name = edge->charname;
-  if (edge->originalglyph != nullptr && edge->originalglyph[0] != '\0' && this->name != edge->originalglyph)
-    originalglyph = edge->originalglyph;
+GlyphVis::GlyphVis(OtLayout* otLayout, std::string_view glyphName,
+                   const GlyphParameters& coordinates, std::string_view source)
+    : parameters(coordinates), expanded(true), m_otLayout(otLayout) {
+  const auto& axes = otLayout->axisRegistry.axes();
+  std::vector<std::pair<unsigned, double>> values;
+  values.reserve(axes.size());
+  for (digitalkhatt::GlyphAxisId i = 0; i < axes.size(); ++i)
+    values.emplace_back(axes[i].metaPostIndex, parameters.value(i));
+  alternatePicture_ = otLayout->font->generateAlternate(glyphName, values, source);
+  readPicture(*alternatePicture_);
+}
 
-  charcode = edge->charcode;
-  unicode = edge->unicode;
-  width = edge->width;
-  height = edge->height;
-  depth = edge->depth;
-  charlt = edge->charlt;
-  charrt = edge->charrt;
-  if (edge->coloredglyph) {
-    coloredglyph = edge->coloredglyph;
-  }
-  glyphtype = (GlyphType)edge->glyphtype;
+void GlyphVis::readPicture(const MPGlyph& edge) {
+  this->name = edge.charname;
+  if (!edge.originalglyph.empty() && this->name != edge.originalglyph)
+    originalglyph = edge.originalglyph;
 
-  if (edge->body == nullptr) {
+  charcode = edge.charcode;
+  unicode = edge.unicode;
+  width = edge.width;
+  height = edge.height;
+  depth = edge.depth;
+  charlt = edge.charlt;
+  charrt = edge.charrt;
+  coloredglyph = edge.coloredglyph;
+  glyphtype = (GlyphType)edge.glyphtype;
+
+  if (edge.body() == nullptr) {
     bbox.llx = 0;
     bbox.lly = 0;
     bbox.urx = 0;
     bbox.ury = 0;
   } else {
-    bbox.llx = edge->minx;
-    bbox.lly = edge->miny;
-    bbox.urx = edge->maxx;
-    bbox.ury = edge->maxy;
+    bbox.llx = edge.minx;
+    bbox.lly = edge.miny;
+    bbox.urx = edge.maxx;
+    bbox.ury = edge.maxy;
   }
   double intpart;
-  if (!std::isnan(edge->xleftanchor)) {
-    if (std::modf(edge->xleftanchor, &intpart) != 0.0 || std::modf(edge->yleftanchor, &intpart) != 0.0) {
+  if (!std::isnan(edge.xleftanchor)) {
+    if (std::modf(edge.xleftanchor, &intpart) != 0.0 || std::modf(edge.yleftanchor, &intpart) != 0.0) {
       int stop = 5;
     }
-    leftAnchor = Point(round(edge->xleftanchor), round(edge->yleftanchor));
+    leftAnchor = Point(round(edge.xleftanchor), round(edge.yleftanchor));
   }
-  if (!std::isnan(edge->xrightanchor)) {
-    if (std::modf(edge->xrightanchor, &intpart) != 0.0 || std::modf(edge->yrightanchor, &intpart) != 0.0) {
+  if (!std::isnan(edge.xrightanchor)) {
+    if (std::modf(edge.xrightanchor, &intpart) != 0.0 || std::modf(edge.yrightanchor, &intpart) != 0.0) {
       int stop = 5;
     }
-    rightAnchor = Point(round(edge->xrightanchor), round(edge->yrightanchor));
+    rightAnchor = Point(round(edge.xrightanchor), round(edge.yrightanchor));
   }
 
   // matrix = getMatrix(m_otLayout->mp, charcode);
-  matrix = {edge->xpart, edge->ypart};
-  copiedPath = m_otLayout->copyEdgeBody(edge->body);
+  matrix = {edge.xpart, edge.ypart};
 
-  for (int i = 0; i < edge->numAnchors; i++) {
-    AnchorPoint anchor = edge->anchors[i];
+  for (const auto& anchor : edge.anchors()) {
     // auto type = anchor.type == (int)AnchorType::EntryAnchorRTL ? AnchorType::EntryAnchor : (anchor.type == (int)AnchorType::ExitAnchorRTL ? AnchorType::ExitAnchor : (AnchorType)anchor.type);
-    anchors.insert_or_assign({anchor.anchorName, (AnchorType)anchor.type},
+    anchors.insert_or_assign({anchor.name, (AnchorType)anchor.type},
                              GlyphVisAnchor{Point(anchor.x, anchor.y), anchor.type});
   }
 }

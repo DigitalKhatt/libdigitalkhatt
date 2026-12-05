@@ -2,12 +2,17 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "MPGlyph.h"
 
 extern "C" {
 #include "AddedFiles/newmp.h"
@@ -28,11 +33,22 @@ struct MPAxis {
 };
 
 struct MPFontGlyphInfo {
-  mp_edge_object* currentPicture = nullptr;
-  std::map<std::string, mp_edge_object*> controlledPictures;
+  MPFontGlyphInfo(MP mp, void* picture) : currentPicture(mp, picture, true) {}
+
+  MPGlyph currentPicture;
+  std::map<std::string, MPGlyph, std::less<>> controlledPictures;
   // Unmodified construction snapshots, used to verify direct editor bindings.
-  std::map<std::string, mp_edge_object*> controlledPictureSources;
+  std::map<std::string, MPGlyph> controlledPictureSources;
+
+  const MPGlyph* picture(std::string_view name) const {
+    if (name.empty()) return &currentPicture;
+    const auto it = controlledPictures.find(name);
+    return it == controlledPictures.end() ? nullptr : &it->second;
+  }
 };
+
+// A reader can keep this shipout alive after the same character is rendered again.
+using MPFontGlyphSnapshot = std::shared_ptr<const MPFontGlyphInfo>;
 
 class MPFont {
  public:
@@ -51,22 +67,22 @@ class MPFont {
   bool pairVariable(std::string_view name, double& x, double& y) const;
   std::string stringVariable(std::string_view name) const;
 
-  std::vector<mp_edge_object*> edges() const;
-  mp_edge_object* edge(int charCode) const;
-  MPFontGlyphInfo glyphInfo(int charCode) const;
-  mp_graphic_object* copyBody(const mp_graphic_object* body) const;
+  std::vector<MPGlyphPtr> renderedGlyphs() const;
+  MPGlyphPtr renderedGlyph(int charCode) const;
+  MPFontGlyphSnapshot glyphInfo(int charCode) const;
 
   void setControlledPictureNames(std::vector<std::string> names);
   void clearGlyphSources();
   void registerGlyphSource(std::string name, std::string source,
                            std::string beginMacro, int unicode);
   bool hasGlyph(std::string_view name) const;
-  void generateAlternate(std::string_view name, std::span<const std::pair<unsigned, double>> parameters,
-                         std::string_view source = {}, int alternateCode = 983040);
-  void generateAlternate(std::string_view name, double leftTatweel,
-                         double rightTatweel, double third, double fourth,
-                         double fifth, double scaleX,
-                         std::string_view source = {}, int alternateCode = 983040);
+  static constexpr int AlternateScratchCode = 0xF0000;
+  std::unique_ptr<const MPGlyph> generateAlternate(std::string_view name,
+      std::span<const std::pair<unsigned, double>> parameters,
+      std::string_view source = {}, int alternateCode = AlternateScratchCode);
+  std::unique_ptr<const MPGlyph> generateAlternate(std::string_view name, double leftTatweel,
+      double rightTatweel, double third, double fourth, double fifth, double scaleX,
+      std::string_view source = {}, int alternateCode = AlternateScratchCode);
 
   const std::filesystem::path& projectFile() const { return projectFile_; }
   const std::filesystem::path& projectDirectory() const { return projectDirectory_; }
@@ -84,14 +100,19 @@ class MPFont {
     int unicode = -1;
   };
 
-  static void shipoutBackend(MP mp, void* edge);
+  struct Execution {
+    MPFont& font;
+    std::function<void(void*)> shipout;
+  };
   static char* findFile(MP mp, const char* name, const char* mode, int type);
-  void shipout(void* edge);
+  std::string execute(std::string_view command, Execution& execution);
+  void publishGlyph(void* picture);
   void clear();
   void readAxes();
 
   MP mp_ = nullptr;
-  std::unordered_map<int, MPFontGlyphInfo> edges_;
+  Execution defaultExecution_{*this, [this](void* picture) { publishGlyph(picture); }};
+  std::unordered_map<int, MPFontGlyphSnapshot> edges_;
   std::vector<std::string> controlledPictureNames_;
   std::unordered_map<std::string, GlyphSource> glyphSources_;
   std::filesystem::path projectFile_;

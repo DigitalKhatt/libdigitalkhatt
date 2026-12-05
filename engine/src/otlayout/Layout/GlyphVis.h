@@ -10,14 +10,13 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include "commontypes.h"
 #include "metafont.h"
+#include "MPGlyph.h"
 
 
 class OtLayout;
-// struct mp_edge_object;
-// typedef struct mp_gr_knot_data* mp_gr_knot;
-// struct mp_graphic_object;
 
 struct GlyphVisAnchor {
   Point anchor;
@@ -43,16 +42,12 @@ class GlyphVis {
     double ury = 0;
   };
 
-  GlyphVis(OtLayout* otLayout, const mp_edge_object* edge);
-  GlyphVis();
+  GlyphVis(OtLayout* otLayout, MPGlyphPtr edge);
+  GlyphVis(OtLayout* otLayout, std::string_view glyphName,
+           const GlyphParameters& coordinates, std::string_view source);
+  GlyphVis() = default;
 
   bool isAyaNumber();
-
-  ~GlyphVis();
-  GlyphVis(GlyphVis&& other) noexcept;
-  GlyphVis(const GlyphVis& other);
-  GlyphVis& operator=(GlyphVis other);
-  void swap(GlyphVis& other) noexcept;
 
   std::string name;
   std::string originalglyph;
@@ -76,11 +71,17 @@ class GlyphVis {
   BBox bbox;
   std::optional<Point> leftAnchor;
   std::optional<Point> rightAnchor;
-  mp_graphic_object* copiedPath = nullptr;
 
-  mp_graphic_object* mpPath() const {
-    return copiedPath;
+  const MPGraphic* mpPath() const {
+    const auto* glyph = picture();
+    return glyph ? glyph->layoutBody() : nullptr;
   }
+
+  std::span<const MPParameterRange> parameterRanges() const {
+    const auto* glyph = picture();
+    return glyph ? glyph->parameterRanges() : std::span<const MPParameterRange>{};
+  }
+  const MPGlyphPtr& sourcePicture() const { return sourcePicture_; }
 
   enum class AnchorType {
     MarkAnchor = 1,
@@ -115,9 +116,9 @@ class GlyphVis {
   bool isAlternate = false;
 
  private:
+  void readPicture(const MPGlyph& glyph);
+  const MPGlyph* picture() const { return alternatePicture_ ? alternatePicture_.get() : sourcePicture_.get(); }
+  MPGlyphPtr sourcePicture_;
+  std::unique_ptr<const MPGlyph> alternatePicture_;
   OtLayout* m_otLayout = nullptr;
 };
-
-inline void swap(GlyphVis& lhs, GlyphVis& rhs) noexcept {
-  lhs.swap(rhs);
-}

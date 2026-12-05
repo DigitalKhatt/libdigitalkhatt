@@ -20,8 +20,7 @@
 class OtLayout;
 class GlyphVis;
 struct MPAxis;
-struct mp_graphic_object;
-struct mp_fill_object;
+struct MPGraphic;
 typedef struct mp_gr_knot_data* mp_gr_knot;
 
 struct ItemVariationStore {
@@ -165,7 +164,7 @@ public:
   }
 
   struct ContourLimits {
-    std::vector<mp_graphic_object*> contours;
+    std::vector<const MPGraphic*> contours;
     inline void setNext ();
   };
 
@@ -300,7 +299,7 @@ private:
   std::map<std::uint16_t, SubrGlyphInfo> subrByGlyph;
   std::map<std::uint16_t, digitalkhatt::ByteBuffer> replacedGlyphs;
 
-  void dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, mp_graphic_object** body, double& currentx, double& currenty, PathLimits& pathLimits, ContourLimits& contourLimits);
+  void dumpPath(GlyphVis& glyph, digitalkhatt::ByteBuffer& data, const MPGraphic** body, double& currentx, double& currenty, PathLimits& pathLimits, ContourLimits& contourLimits);
 
   digitalkhatt::ByteBuffer getSubrs();
 
