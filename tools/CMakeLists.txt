@@ -42,24 +42,9 @@ target_compile_definitions(digitalkhatt_compare_extreme_lines PRIVATE
   DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
 )
 
-if(DIGITALKHATT_BUILD_QT_TOOLS)
-  find_package(Qt5 COMPONENTS Core Gui Svg REQUIRED)
-  add_executable(digitalkhatt_compare_layout_rendering compare_layout_rendering.cpp)
-  target_link_libraries(digitalkhatt_compare_layout_rendering PRIVATE
-    digitalkhatt::otlayout Qt5::Core Qt5::Gui Qt5::Svg)
-  target_compile_definitions(digitalkhatt_compare_layout_rendering PRIVATE
-    QT_NO_KEYWORDS
-    DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont"
-  )
-endif()
-
 if(BUILD_TESTING)
   add_test(NAME digitalkhatt.comparison_geometry
     COMMAND digitalkhatt_compare_extreme_lines --self-test)
-  if(TARGET digitalkhatt_compare_layout_rendering)
-    add_test(NAME digitalkhatt.layout_rendering_measurements
-      COMMAND digitalkhatt_compare_layout_rendering --self-test)
-  endif()
   if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)

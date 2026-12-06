@@ -24,7 +24,7 @@ With a single-configuration build, the native tools are in `build/tools/`. For e
 build/tools/digitalkhatt_generate_opentype --profile justification -o madina.otf /path/to/madinafont/madina.mp
 ```
 
-Configure with `-DDIGITALKHATT_BUILD_QT_TOOLS=ON` to build the layout rendering comparison with Qt 5. VisualMetaFont defaults this option to its GUI setting. [Layout rendering guide](tools/compare_layout_rendering.md) · [Binary comparison guide](tools/compare_layout_binaries.md)
+Use the whole-glyph comparison tool to compare two DKLY v4 exports. [Binary comparison guide](tools/compare_layout_binaries.md)
 
 ## Browser runtime
 
