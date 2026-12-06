@@ -23,9 +23,6 @@ class PDFUsedFont;
 // glyphs highlighted in red and violation markers/labels overlaid -- the PDF
 // analogue of the on-screen debugDistance() visualizer.
 //
-// Sibling to QuranPdfWriterPdfHummus rather than an extension of it: this needs
-// none of that class's OtLayout / Type3-font / surah-frame machinery, just a
-// plain PDFWriter and the reusable path/geometry helpers.
 namespace digitalkhatt::pdf {
 
 class ViolationReportWriter {

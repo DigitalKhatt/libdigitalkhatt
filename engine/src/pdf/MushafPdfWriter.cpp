@@ -1,6 +1,9 @@
 #include "digitalkhatt/pdf/MushafPdfWriter.h"
 #include <algorithm>
-#include <chrono>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -16,12 +19,15 @@
 #include "PDFPage.h"
 #include "PDFRectangle.h"
 #include "PDFFormXObject.h"
+#include "PDFStream.h"
 #include "PDFDocumentCopyingContext.h"
 #include "PDFPageInput.h"
 #include "PDFUsedFont.h"
 #include "PageContentContext.h"
 #include "XObjectContentContext.h"
 #include "DictionaryContext.h"
+#include "InputByteArrayStream.h"
+#include "IByteWriterWithPosition.h"
 #include "ObjectsContext.h"
 #include "DocumentContextExtenderAdapter.h"
 #include "PDFTextString.h"
@@ -29,6 +35,9 @@
 namespace digitalkhatt::pdf {
 namespace {
 using PDFHummus::eSuccess;
+
+// The font codes identify outlines. Use the separate source-text spans for extraction.
+constexpr auto paintedText = "/Span << /ActualText ( ) >> BDC\nBT\n";
 
 std::string readFile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
@@ -53,6 +62,92 @@ std::string actualText(TextView text) {
   out << "> >> BDC\n";
   return out.str();
 }
+double lineMatrixValue(double value) {
+  char buffer[32];
+  const auto written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed, 4);
+  if (written.ec == std::errc{}) std::from_chars(buffer, written.ptr, value);
+  return value;
+}
+
+void writeGlyphCode(std::ostream& out, unsigned code) {
+  constexpr char hex[] = "0123456789ABCDEF";
+  out << '<' << hex[code >> 4] << hex[code & 15] << "> Tj\n";
+}
+
+struct Type3Glyph {
+  ObjectIDType font;
+  unsigned code;
+};
+
+struct Type3GlyphProcedure {
+  ObjectIDType stream;
+  double width;
+  PDFRectangle bounds;
+};
+
+struct Type3Font {
+  ObjectIDType id = 0;
+  std::vector<Type3GlyphProcedure> glyphs;
+  bool usesAyahParts = false;
+};
+
+void includeBounds(PDFRectangle& bounds, const PDFRectangle& other, double x = 0, double y = 0) {
+  bounds.LowerLeftX = std::min(bounds.LowerLeftX, other.LowerLeftX + x);
+  bounds.LowerLeftY = std::min(bounds.LowerLeftY, other.LowerLeftY + y);
+  bounds.UpperRightX = std::max(bounds.UpperRightX, other.UpperRightX + x);
+  bounds.UpperRightY = std::max(bounds.UpperRightY, other.UpperRightY + y);
+}
+
+std::string procedureName(size_t index) {
+  return "glyph" + std::to_string(index);
+}
+
+void writeType3Font(ObjectsContext& objects, const Type3Font& font, ObjectIDType ayahResources) {
+  if (font.glyphs.empty()) return;
+
+  objects.StartNewIndirectObject(font.id);
+  auto* dictionary = objects.StartDictionary();
+  dictionary->WriteKey("Type"); objects.WriteName("Font");
+  dictionary->WriteKey("Subtype"); objects.WriteName("Type3");
+  dictionary->WriteKey("FontMatrix"); objects.StartArray();
+  for (double value : {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}) objects.WriteDouble(value);
+  objects.EndArray();
+
+  auto bounds = font.glyphs.front().bounds;
+  for (const auto& glyph : font.glyphs) includeBounds(bounds, glyph.bounds);
+  dictionary->WriteKey("FontBBox"); objects.StartArray();
+  for (double value : {bounds.LowerLeftX, bounds.LowerLeftY, bounds.UpperRightX, bounds.UpperRightY})
+    objects.WriteDouble(value);
+  objects.EndArray();
+
+  dictionary->WriteKey("Encoding");
+  auto* encoding = objects.StartDictionary();
+  encoding->WriteKey("Type"); objects.WriteName("Encoding");
+  encoding->WriteKey("Differences"); objects.StartArray(); objects.WriteInteger(0);
+  for (size_t i = 0; i < font.glyphs.size(); ++i) objects.WriteName(procedureName(i));
+  objects.EndArray(); objects.EndDictionary(encoding);
+
+  dictionary->WriteKey("CharProcs");
+  auto* procedures = objects.StartDictionary();
+  for (size_t i = 0; i < font.glyphs.size(); ++i) {
+    procedures->WriteKey(procedureName(i));
+    objects.WriteIndirectObjectReference(font.glyphs[i].stream);
+  }
+  objects.EndDictionary(procedures);
+
+  dictionary->WriteKey("FirstChar"); objects.WriteInteger(0);
+  dictionary->WriteKey("LastChar"); objects.WriteInteger(font.glyphs.size() - 1);
+  dictionary->WriteKey("Widths"); objects.StartArray();
+  for (const auto& glyph : font.glyphs) objects.WriteDouble(glyph.width);
+  objects.EndArray();
+
+  dictionary->WriteKey("Resources");
+  if (font.usesAyahParts) objects.WriteIndirectObjectReference(ayahResources);
+  else objects.EndDictionary(objects.StartDictionary());
+  objects.EndDictionary(dictionary);
+  objects.EndIndirectObject();
+}
+
 std::string edgePath(const MPGraphic* body, const MPGraphic* end = nullptr) {
   std::ostringstream out;
   out << std::fixed << std::setprecision(3);
@@ -82,9 +177,13 @@ std::string coloredEdges(const MPGraphic* body) {
     // Generate this fill alone; colors are separated, while foreground paths
     // share a fill operation to preserve holes, as in the editor writer.
     const auto path = edgePath(fill, fill->next);
-    if (fill->colorModel == mp_rgb_model)
-      out << fill->color.a_val << ' ' << fill->color.b_val << ' ' << fill->color.c_val << " rg\n" << path << "f\n";
-    else foreground += path;
+    if (fill->colorModel == mp_rgb_model) {
+      const auto channel = [](double value) { return static_cast<int>(value * 255) / 255.0; };
+      out << channel(fill->color.a_val) << ' ' << channel(fill->color.b_val) << ' '
+          << channel(fill->color.c_val) << " rg\n" << path << "f\n";
+    } else if (fill->colorModel == mp_no_model) {
+      foreground += path;
+    }
   }
   out << "0 0 0 rg\n" << foreground << "f\n";
   return out.str();
@@ -143,9 +242,15 @@ struct MushafPdfWriter::Impl {
   double width, height, unit, insetX = 0, insetTop = 0;
   ObjectIDType frame = 0;
   ObjectIDType searchFont = 0;
-  struct Form { ObjectIDType id = 0; double width = 0; };
-  std::unordered_map<const GlyphVis*, Form> forms;
-  std::unordered_map<int, Form> icons;
+  static constexpr size_t glyphsPerFont = 256;
+  struct Icon { Type3Glyph glyph; double width; };
+  struct AyahPart { ObjectIDType form = 0; PDFRectangle bounds; };
+  std::vector<Type3Font> bodyFonts;
+  Type3Font surahFont;
+  std::unordered_map<const GlyphVis*, Type3Glyph> glyphs;
+  std::unordered_map<int, Icon> icons;
+  std::array<AyahPart, 11> ayahParts;
+  ObjectIDType ayahResources = 0;
   std::map<std::string, int> surahCodes;
   hb_blob_t* iconBlob = nullptr;
   hb_face_t* iconFace = nullptr;
@@ -153,7 +258,7 @@ struct MushafPdfWriter::Impl {
   IconPath iconDraw;
   struct Bookmark { TextString title; ObjectIDType page; double y; };
   std::vector<Bookmark> bookmarks;
-  int firstMushafPage = 1;
+  std::optional<int> firstMushafPage;
 
   Impl(OtLayout& l, const Options& o) : layout(l), options(o),
       width(std::round(o.pageWidthMM * 72 / 25.4)), height(std::round(o.pageHeightMM * 72 / 25.4)),
@@ -172,6 +277,8 @@ struct MushafPdfWriter::Impl {
       options.textWidth = geometry.textWidth() << OtLayout::SCALEBY;
       options.margin = geometry.leftMargin;
     }
+    require(std::isfinite(width) && width > 0 && std::isfinite(height) && height > 0,
+            "Invalid PDF page size");
   }
   ~Impl() {
     if (iconFont) hb_font_destroy(iconFont);
@@ -180,65 +287,132 @@ struct MushafPdfWriter::Impl {
   }
   static void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 
-  Form icon(int code) {
+  ObjectIDType allocateObject() {
+    return writer.GetObjectsContext().GetInDirectObjectsRegistry().AllocateNewObjectID();
+  }
+
+  Type3Glyph addGlyph(Type3Font& font, double advance, const PDFRectangle& bounds,
+                      const std::string& drawing, bool paintsColor = false) {
+    require(font.glyphs.size() < glyphsPerFont, "A Type 3 font cannot hold more than 256 glyphs");
+    if (!font.id) font.id = allocateObject();
+
+    std::ostringstream commands;
+    commands << std::fixed << std::setprecision(6) << advance << " 0";
+    if (paintsColor) {
+      commands << " d0\n";
+    } else {
+      commands << ' ' << bounds.LowerLeftX << ' ' << bounds.LowerLeftY << ' '
+               << bounds.UpperRightX << ' ' << bounds.UpperRightY << " d1\n";
+    }
+    commands << drawing;
+
+    auto& objects = writer.GetObjectsContext();
+    const auto streamId = allocateObject();
+    objects.StartNewIndirectObject(streamId);
+    auto* stream = objects.StartPDFStream(objects.StartDictionary(), true);
+    const auto bytes = commands.str();
+    stream->GetWriteStream()->Write(reinterpret_cast<const IOBasicTypes::Byte*>(bytes.data()), bytes.size());
+    require(objects.EndPDFStream(stream) == eSuccess, "Cannot write Type 3 glyph");
+
+    const auto code = static_cast<unsigned>(font.glyphs.size());
+    font.glyphs.push_back({streamId, advance, bounds});
+    return {font.id, code};
+  }
+
+  Icon icon(int code) {
     if (auto found = icons.find(code); found != icons.end()) return found->second;
     hb_codepoint_t glyph = 0;
     require(hb_font_get_nominal_glyph(iconFont, code, &glyph), "Missing surah icon");
     hb_glyph_extents_t ext{};
     require(hb_font_get_glyph_extents(iconFont, glyph, &ext), "Missing surah icon extents");
-    const double w = ext.width, h = -ext.height;
-    auto* form = writer.StartFormXObject(PDFRectangle(0, -h/2, w, h/2));
-    auto* ctx = form->GetContentContext();
-    ctx->cm(1, 0, 0, 1, -ext.x_bearing, -ext.y_bearing + h/2);
-    ctx->WriteFreeCode(iconDraw.draw(iconFont, glyph));
-    const Form result{form->GetObjectID(), w};
-    require(writer.EndFormXObjectAndRelease(form) == eSuccess, "Cannot finish surah icon form");
-    icons[code] = result;
-    return result;
+    const double width = ext.width, height = -ext.height;
+    std::ostringstream drawing;
+    drawing << "1 0 0 1 " << -ext.x_bearing << ' ' << -ext.y_bearing + height / 2 << " cm\n"
+            << iconDraw.draw(iconFont, glyph);
+    const auto entry = addGlyph(surahFont, width, PDFRectangle(0, -height / 2, width, height / 2), drawing.str());
+    return icons.emplace(code, Icon{entry, width}).first->second;
   }
-  void use(XObjectContentContext* ctx, PDFFormXObject* parent, Form form, double x, double y) {
-    const auto name = parent->GetResourcesDictionary().AddFormXObjectMapping(form.id);
-    ctx->WriteFreeCode("q\n"); ctx->cm(1,0,0,1,x,y);
-    ctx->WriteFreeCode("/" + name + " Do\nQ\n");
+
+  const AyahPart& ayahPart(size_t index, GlyphVis& glyph) {
+    auto& part = ayahParts[index];
+    if (part.form) return part;
+
+    auto* colored = index == 0 ? glyph.getColoredGlyph() : nullptr;
+    const auto& box = colored ? colored->bbox : glyph.bbox;
+    part.bounds = PDFRectangle(box.llx, box.lly, box.urx, box.ury);
+    auto* form = writer.StartFormXObject(part.bounds);
+    form->GetContentContext()->WriteFreeCode(index == 0
+        ? coloredEdges(colored ? colored->mpPath() : glyph.mpPath())
+        : edgePath(glyph.mpPath()) + "f\n");
+    part.form = form->GetObjectID();
+    require(writer.EndFormXObjectAndRelease(form) == eSuccess, "Cannot write ayah glyph component");
+    return part;
   }
-  Form glyph(GlyphVis& g) {
-    if (auto found = forms.find(&g); found != forms.end()) return found->second;
-    const bool ayah = g.charcode >= Automedina::AyaNumberCode && g.charcode <= Automedina::AyaNumberCode+286;
-    Form endForm;
-    std::vector<Form> digitForms;
-    std::string digits;
-    if (ayah) {
-      endForm = glyph(layout.glyphs.at("endofaya"));
-      digits = std::to_string(g.charcode - Automedina::AyaNumberCode + 1);
-      for (char d : digits) digitForms.push_back(glyph(*layout.getGlyph(1632+d-'0')));
+
+  Type3Glyph ayahGlyph(Type3Font& font, GlyphVis& glyph) {
+    if (!ayahResources) ayahResources = allocateObject();
+    font.usesAyahParts = true;
+
+    auto& end = layout.glyphs.at("endofaya");
+    const auto digits = std::to_string(glyph.charcode - Automedina::AyaNumberCode + 1);
+    auto bounds = ayahPart(0, end).bounds;
+    double total = 40 * (digits.size() - 1);
+    for (char digit : digits) total += layout.getGlyph(1632 + digit - '0')->width;
+    double x = static_cast<int>((end.width - total) / 2);
+
+    std::ostringstream drawing;
+    drawing << "/A0 Do\n";
+    for (char digit : digits) {
+      auto* digitGlyph = layout.getGlyph(1632 + digit - '0');
+      const auto index = digit - '0' + 1;
+      const int position = static_cast<int>(x);
+      includeBounds(bounds, ayahPart(index, *digitGlyph).bounds, position, 120);
+      drawing << "q\n1 0 0 1 " << position << " 120 cm\n/A" << index << " Do\nQ\n";
+      x += digitGlyph->width + 40;
     }
-    auto* form = writer.StartFormXObject(PDFRectangle(g.bbox.llx, g.bbox.lly, g.bbox.urx, g.bbox.ury));
-    auto* ctx = form->GetContentContext();
-    if (ayah) {
-      auto& end = layout.glyphs.at("endofaya");
-      use(ctx, form, endForm, 0, 0);
-      double total = 40 * (digits.size()-1);
-      for (char d : digits) total += layout.getGlyph(1632 + d-'0')->width;
-      double x = static_cast<int>(end.width/2 - total/2);
-      size_t digitIndex = 0;
-      for (char d : digits) {
-        auto* digit = layout.getGlyph(1632 + d-'0');
-        use(ctx, form, digitForms[digitIndex++], x, 120);
-        x += digit->width + 40;
-      }
-    } else if (g.name.starts_with("endofaya")) {
-      auto* colored = g.getColoredGlyph();
-      ctx->WriteFreeCode(colored ? coloredEdges(colored->mpPath()) : edgePath(g.mpPath()) + "f\n");
-    } else ctx->WriteFreeCode(edgePath(g.mpPath()) + "f\n");
-    const Form result{form->GetObjectID(), g.width};
-    require(writer.EndFormXObjectAndRelease(form) == eSuccess, "Cannot finish glyph form");
-    forms[&g] = result;
-    return result;
+    return addGlyph(font, end.width, bounds, drawing.str(), true);
   }
-  void drawForm(PageContentContext* ctx, PDFPage* page, Form form,
-      double sx, double sy, double x, double y) {
-    const auto name = page->GetResourcesDictionary().AddFormXObjectMapping(form.id);
-    ctx->WriteFreeCode("q\n"); ctx->cm(sx,0,0,sy,x,y);
+
+  void registerGlyph(GlyphVis& glyph) {
+    if (glyphs.contains(&glyph)) return;
+    if (bodyFonts.empty() || bodyFonts.back().glyphs.size() == glyphsPerFont)
+      bodyFonts.emplace_back();
+    auto& font = bodyFonts.back();
+
+    if (glyph.isAyaNumber()) {
+      glyphs.emplace(&glyph, ayahGlyph(font, glyph));
+      return;
+    }
+
+    auto* colored = glyph.name.starts_with("endofaya") ? glyph.getColoredGlyph() : nullptr;
+    const auto& box = colored ? colored->bbox : glyph.bbox;
+    const bool paintsColor = colored || glyph.name == "endofaya";
+    const auto drawing = paintsColor ? coloredEdges(colored ? colored->mpPath() : glyph.mpPath())
+                                    : edgePath(glyph.mpPath()) + "f\n";
+    glyphs.emplace(&glyph, addGlyph(font, glyph.width, PDFRectangle(box.llx, box.lly, box.urx, box.ury), drawing, paintsColor));
+  }
+
+  void writeAyahResources(ObjectsContext& objects) {
+    if (!ayahResources) return;
+    objects.StartNewIndirectObject(ayahResources);
+    auto* resources = objects.StartDictionary();
+    resources->WriteKey("XObject");
+    auto* xobjects = objects.StartDictionary();
+    for (size_t i = 0; i < ayahParts.size(); ++i) {
+      if (ayahParts[i].form) {
+        xobjects->WriteKey("A" + std::to_string(i));
+        objects.WriteIndirectObjectReference(ayahParts[i].form);
+      }
+    }
+    objects.EndDictionary(xobjects);
+    objects.EndDictionary(resources);
+    objects.EndIndirectObject();
+  }
+
+  void drawFrame(PageContentContext* ctx, PDFPage* page, double scale, double x, double y) {
+    const auto name = page->GetResourcesDictionary().AddFormXObjectMapping(frame);
+    ctx->WriteFreeCode("q\n");
+    ctx->cm(scale,0,0,-scale,x,y);
     ctx->WriteFreeCode("/" + name + " Do\nQ\n");
   }
   void notice() {
@@ -285,31 +459,43 @@ struct MushafPdfWriter::Impl {
     started = true;
     auto& info = writer.GetDocumentContext().GetTrailerInformation().GetInfo();
     info.Title = PDFTextString(options.title); info.Author = PDFTextString("DigitalKhatt Project");
-    info.Creator = PDFTextString("DigitalKhatt Generate Mushaf");
-    // ActualText around paths alone is ignored by PDF text extractors. A
-    // hidden standard-font glyph supplies a text object for each source line.
+    info.Creator = PDFTextString(options.creator);
+    if (!options.subject.empty()) info.Subject = PDFTextString(options.subject);
+    if (!options.keywords.empty()) info.Keywords = PDFTextString(options.keywords);
     auto& objects = writer.GetObjectsContext();
-    searchFont = objects.GetInDirectObjectsRegistry().AllocateNewObjectID();
+    searchFont = allocateObject();
     objects.StartNewIndirectObject(searchFont);
     auto* fontDictionary = objects.StartDictionary();
     fontDictionary->WriteKey("Type"); objects.WriteName("Font");
     fontDictionary->WriteKey("Subtype"); objects.WriteName("Type1");
     fontDictionary->WriteKey("BaseFont"); objects.WriteName("Helvetica");
     objects.EndDictionary(fontDictionary); objects.EndIndirectObject();
-    std::unique_ptr<PDFDocumentCopyingContext> copy(writer.CreatePDFCopyingContext((options.resources/"images/surahframe.pdf").string()));
+    InputByteArrayStream frameStream;
+    std::unique_ptr<PDFDocumentCopyingContext> copy;
+    std::string surahCodesJson;
+    if (options.bundledResources) {
+      auto& assets = *options.bundledResources;
+      frameStream.Assign(reinterpret_cast<IOBasicTypes::Byte*>(assets.surahFramePdf.data()),
+                         assets.surahFramePdf.size());
+      copy.reset(writer.CreatePDFCopyingContext(&frameStream));
+      iconBlob = hb_blob_create(assets.surahIconFont.data(), assets.surahIconFont.size(),
+                               HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+      surahCodesJson = assets.surahCodesJson;
+    } else {
+      copy.reset(writer.CreatePDFCopyingContext((options.resources / "images/surahframe.pdf").string()));
+      iconBlob = hb_blob_create_from_file((options.resources / "fonts/icomoon.ttf").string().c_str());
+      surahCodesJson = readFile(options.resources / "fonts/surahCodes.json");
+    }
     require(bool(copy),"Cannot open bundled surah frame PDF");
     const auto copied = copy->CreateFormXObjectFromPDFPage(0,EPDFPageBox::ePDFPageBoxMediaBox);
     require(copied.first==eSuccess,"Cannot import surah frame"); frame = copied.second;
-    const auto iconsFile = options.resources/"fonts/icomoon.ttf";
-    iconBlob = hb_blob_create_from_file(iconsFile.string().c_str()); iconFace = hb_face_create(iconBlob,0); iconFont = hb_font_create(iconFace);
+    iconFace = hb_face_create(iconBlob,0); iconFont = hb_font_create(iconFace);
     hb_ot_font_set_funcs(iconFont); hb_font_set_scale(iconFont,1024,1024);
     require(hb_face_get_glyph_count(iconFace)>0,"Cannot load surah icon font");
-    require(!glz::read_json(surahCodes,readFile(options.resources/"fonts/surahCodes.json")),"Cannot parse surah icon mapping");
+    require(!glz::read_json(surahCodes,surahCodesJson),"Cannot parse surah icon mapping");
     if (options.notice) notice();
   }
-  void append(const std::vector<LineLayoutInfo>& page, const std::vector<TextString>& text,
-      int pageNumber, int surahBeforePage) {
-    require(started,"Mushaf writer is not open");
+  void validatePage(const std::vector<LineLayoutInfo>& page, int pageNumber) const {
     if (options.pageLayout) {
       const auto& geometry = *options.pageLayout;
       const int lastBaseline = (geometry.pageHeight - geometry.bottomMargin) << OtLayout::SCALEBY;
@@ -318,11 +504,23 @@ struct MushafPdfWriter::Impl {
           throw std::runtime_error("Page " + std::to_string(pageNumber) +
               " exceeds the bottom margin; increase page height or reduce line spacing");
     }
-    if (firstMushafPage==1 && pageNumber>1 && bookmarks.size()<=1) firstMushafPage=pageNumber;
-    // Materialize form streams before opening the page stream.
-    for (const auto& line : page) for (const auto& g : line.glyphs) glyph(*layout.getGlyph(g));
+  }
+  void append(const std::vector<LineLayoutInfo>& page, const std::vector<TextString>& text,
+      int pageNumber, int surahBeforePage) {
+    require(started,"Mushaf writer is not open");
+    validatePage(page, pageNumber);
+    require(page.size() == text.size(), "The PDF layout and source text have different line counts");
+    if (!firstMushafPage) firstMushafPage = pageNumber;
+    // Glyph procedures are separate streams, so write them before opening the page stream.
     int surah = surahBeforePage;
-    for (const auto& line : page) if (line.type==LineType::Sura) { icon(surahCodes.at(std::to_string(++surah))); icon(0xe903); }
+    for (const auto& line : page) {
+      if (line.type == LineType::Sura) {
+        icon(surahCodes.at(std::to_string(++surah)));
+        icon(0xe903);
+      } else {
+        for (const auto& glyph : line.glyphs) registerGlyph(*layout.getGlyph(glyph));
+      }
+    }
     auto* pdfPage = new PDFPage(); pdfPage->SetMediaBox(PDFRectangle(0,0,width,height));
     auto* ctx = writer.StartPageContentContext(pdfPage);
     ctx->cm(1,0,0,1,insetX,0);
@@ -347,7 +545,7 @@ struct MushafPdfWriter::Impl {
           frameWidth = options.textWidth * unit * 256 / 239;
           frameX = (options.margin << OtLayout::SCALEBY) * unit - frameWidth * 8.5 / 256;
         }
-        drawForm(ctx,pdfPage,{frame,256},frameWidth/256,-frameWidth/256,frameX,frameY);
+        drawFrame(ctx,pdfPage,frameWidth/256,frameX,frameY);
         const auto name = icons.at(surahCodes.at(std::to_string(++surah))), word = icons.at(0xe903);
         const double s=1.1;
         const double titleWidth = static_cast<int>(name.width*s)+100+static_cast<int>(word.width*s);
@@ -355,43 +553,74 @@ struct MushafPdfWriter::Impl {
             ? (options.margin << OtLayout::SCALEBY) + (options.textWidth-titleWidth)/2
             : static_cast<int>((17000-titleWidth)/2);
         const double y=height-insetTop-(line.ystartposition-300)*unit;
-        drawForm(ctx,pdfPage,name,unit*s,unit*s,x*unit,y);
-        drawForm(ctx,pdfPage,word,unit*s,unit*s,(x+static_cast<int>(name.width*s)+100)*unit,y);
+        ctx->WriteFreeCode("q\n");
+        ctx->cm(unit*s,0,0,unit*s,x*unit,y);
+        const auto fontName = pdfPage->GetResourcesDictionary().AddFontMapping(name.glyph.font);
+        std::ostringstream title;
+        title << paintedText << '/' << fontName << " 1000 Tf\n";
+        writeGlyphCode(title, name.glyph.code);
+        title << (static_cast<int>(name.width*s)+100)/s << " 0 Td ";
+        writeGlyphCode(title, word.glyph.code);
+        title << "ET\nEMC\nQ\n";
+        ctx->WriteFreeCode(title.str());
         searchableLine(text.at(l), x*unit, y, (name.width+word.width)*s*unit);
         const auto number = std::to_string(surah);
-        newBookmarks.emplace_back(text.at(l)+u" ( "+TextString(number.begin(),number.end())+u" )",frameY);
+        newBookmarks.emplace_back(text.at(l)+u" ("+TextString(number.begin(),number.end())+u")",frameY);
         continue;
       }
-      const double lineScale = line.horizontalScale();
-      const double right=options.textWidth+(options.margin<<OtLayout::SCALEBY)-line.xstartposition;
-      double x=right;
+      // Keep the precision and operation order used by the editor's PDF text
+      // matrices. Apply the font-unit conversion once, before scaling the line.
+      const double lineScale = lineMatrixValue(line.horizontalScale());
+      const double fontSize = lineMatrixValue(line.fontSize);
+      const int right=options.textWidth+(options.margin<<OtLayout::SCALEBY)-line.xstartposition;
       const double baseline=height-insetTop-line.ystartposition*unit;
       searchableLine(text.at(l),
-          (x-line.currentLineWidth*lineScale)*unit, baseline,
+          (right-line.currentLineWidth*lineScale)*unit, baseline,
           line.currentLineWidth*lineScale*unit);
-      double priorX=x;
+      ctx->WriteFreeCode("q\n");
+      ctx->cm(unit,0,0,unit,0,height-insetTop);
+      std::ostringstream body;
+      body << paintedText << std::fixed << std::setprecision(4)
+           << lineScale << " 0 0 " << fontSize << ' ' << right << ' ' << -line.ystartposition << " Tm\n";
+      std::int64_t x=0, lastX=0, lastY=0;
+      double priorX=right;
+      ObjectIDType currentFont=0;
+      unsigned currentColor=0;
+      std::optional<double> sajdaEnd;
       for (const auto& positioned:line.glyphs) {
         x -= positioned.x_advance;
-        auto* g=layout.getGlyph(positioned);
-        const double placedX=x+positioned.x_offset;
-        const double renderedX=right+(placedX-right)*lineScale;
+        const auto glyph = glyphs.at(layout.getGlyph(positioned));
+        const auto placedX=x+positioned.x_offset;
+        const auto placedY=positioned.y_offset;
+        const double renderedX=right+placedX*lineScale;
         if (positioned.beginsajda) { sajdaX=priorX; sajdaY=baseline; sajdaBegun=true; }
-        if (positioned.endsajda && sajdaBegun) {
-          const double begin=sajdaY==baseline ? sajdaX : options.textWidth+(options.margin<<OtLayout::SCALEBY)-line.xstartposition;
-          std::ostringstream commands; commands << "q\n0 0 0 RG\n" << (50<<OtLayout::SCALEBY)*unit << " w\n"
-              << begin*unit << ' ' << baseline+(1100<<OtLayout::SCALEBY)*unit << " m\n"
-              << renderedX*unit << ' ' << baseline+(1100<<OtLayout::SCALEBY)*unit << " l\nS\nQ\n";
-          ctx->WriteFreeCode(commands.str()); sajdaBegun=false;
-        }
+        else if (positioned.endsajda && sajdaBegun) { sajdaEnd=renderedX; sajdaBegun=false; }
         priorX=renderedX;
-        std::ostringstream color;
-        if (positioned.color) {
-          const unsigned c=positioned.color;
-          color << ((c>>24)&255)/255.0 << ' ' << ((c>>16)&255)/255.0 << ' ' << ((c>>8)&255)/255.0 << " rg\n";
-        } else color << "0 0 0 rg\n";
-        ctx->WriteFreeCode(color.str());
-        drawForm(ctx,pdfPage,forms.at(g),unit*lineScale,unit*line.fontSize,
-            renderedX*unit,baseline+positioned.y_offset*line.fontSize*unit);
+        if (positioned.color != currentColor) {
+          currentColor = positioned.color;
+          body << ((currentColor>>24)&255)/255.0 << ' ' << ((currentColor>>16)&255)/255.0
+               << ' ' << ((currentColor>>8)&255)/255.0 << " rg\n";
+        }
+        if (glyph.font != currentFont) {
+          currentFont = glyph.font;
+          const auto name = pdfPage->GetResourcesDictionary().AddFontMapping(currentFont);
+          body << '/' << name << " 1000 Tf\n";
+        }
+        body << placedX-lastX << ' ' << placedY-lastY << " Td ";
+        writeGlyphCode(body, glyph.code);
+        lastX = placedX;
+        lastY = placedY;
+      }
+      body << "ET\nEMC\nQ\n";
+      ctx->WriteFreeCode(body.str());
+      if (sajdaEnd) {
+        const auto begin = static_cast<int>(sajdaY == baseline ? sajdaX : right);
+        const auto end = static_cast<int>(*sajdaEnd);
+        const double y = baseline + (1100<<OtLayout::SCALEBY)*unit;
+        std::ostringstream commands;
+        commands << "q\n0 0 0 RG\n" << (50<<OtLayout::SCALEBY)*unit << " w\n"
+                 << begin*unit << ' ' << y << " m\n" << end*unit << ' ' << y << " l\nS\nQ\n";
+        ctx->WriteFreeCode(commands.str());
       }
     }
     writer.EndPageContentContext(ctx);
@@ -401,6 +630,9 @@ struct MushafPdfWriter::Impl {
   }
   void finish() {
     auto& objects=writer.GetObjectsContext();
+    writeAyahResources(objects);
+    writeType3Font(objects, surahFont, ayahResources);
+    for (const auto& font : bodyFonts) writeType3Font(objects, font, ayahResources);
     auto allocate=[&] { return objects.GetInDirectObjectsRegistry().AllocateNewObjectID(); };
     const auto root=allocate(), labels=allocate();
     std::vector<ObjectIDType> ids; for (size_t i=0;i<bookmarks.size();++i) ids.push_back(allocate());
@@ -426,7 +658,7 @@ struct MushafPdfWriter::Impl {
       objects.WriteInteger(index); auto* v=objects.StartDictionary(); v->WriteKey("S"); objects.WriteName(style); v->WriteKey("St"); objects.WriteInteger(start); objects.EndDictionary(v);
     };
     if (options.notice) label(0,"r",1);
-    label(options.notice?1:0,"D",firstMushafPage);
+    label(options.notice?1:0,"D",firstMushafPage.value_or(1));
     objects.EndArray(); objects.EndDictionary(d); objects.EndIndirectObject();
     writer.GetDocumentContext().AddDocumentContextExtender(new CatalogExtender(root,labels));
     require(writer.EndPDF()==eSuccess,"Cannot finalize Mushaf PDF"); started=false;
@@ -435,6 +667,9 @@ struct MushafPdfWriter::Impl {
 
 MushafPdfWriter::MushafPdfWriter(OtLayout& layout,const Options& options) : impl_(std::make_unique<Impl>(layout,options)) {}
 MushafPdfWriter::~MushafPdfWriter() = default;
+void MushafPdfWriter::validatePages(const LayoutPageList& pages) const {
+  for (size_t i = 0; i < pages.size(); ++i) impl_->validatePage(pages[i], static_cast<int>(i + 1));
+}
 void MushafPdfWriter::start() { impl_->start(); }
 void MushafPdfWriter::appendPage(const std::vector<LineLayoutInfo>& page,const std::vector<TextString>& text,int number,int surahBefore) { impl_->append(page,text,number,surahBefore); }
 void MushafPdfWriter::finish() { impl_->finish(); }

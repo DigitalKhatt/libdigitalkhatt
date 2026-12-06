@@ -27,8 +27,7 @@ namespace digitalkhatt::pdf {
 namespace {
 
 // Scan the platform font directories for a file whose path contains `needle`.
-// Mirrors the resolver in quranpdfwriterpdfhummus.cpp; used only for the
-// optional text labels, so a miss just disables labels.
+// A missing font disables the optional text labels.
 std::filesystem::path findFontPath(const std::string& needle) {
   for (const auto& dir : {"/Library/Fonts", "/System/Library/Fonts", "/usr/share/fonts", "/usr/local/share/fonts", "C:/Windows/Fonts"}) {
     std::error_code error;
