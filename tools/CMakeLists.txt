@@ -45,6 +45,22 @@ target_compile_definitions(digitalkhatt_compare_extreme_lines PRIVATE
 if(BUILD_TESTING)
   add_test(NAME digitalkhatt.comparison_geometry
     COMMAND digitalkhatt_compare_extreme_lines --self-test)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/oldmadinafont/oldmadina.mp" AND EXISTS "${DIGITALKHATT_QURAN_DATABASE}")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      set(pdfkit_test_args)
+      if(APPLE)
+        find_program(DIGITALKHATT_PDFKIT_SWIFT swift)
+        if(DIGITALKHATT_PDFKIT_SWIFT)
+          list(APPEND pdfkit_test_args --swift "${DIGITALKHATT_PDFKIT_SWIFT}")
+        endif()
+      endif()
+      add_test(NAME digitalkhatt.mushaf_pdf_export COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/engine/tests/pdf/mushaf_pdf_export.py"
+        --mushaf "$<TARGET_FILE:digitalkhatt_generate_mushaf>"
+        --font "${CMAKE_SOURCE_DIR}/oldmadinafont/oldmadina.mp" ${pdfkit_test_args})
+    endif()
+  endif()
   if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)

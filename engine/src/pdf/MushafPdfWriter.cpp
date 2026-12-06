@@ -74,6 +74,131 @@ void writeGlyphCode(std::ostream& out, unsigned code) {
   out << '<' << hex[code >> 4] << hex[code & 15] << "> Tj\n";
 }
 
+ObjectIDType writeStream(ObjectsContext& objects, std::string_view contents) {
+  const auto id = objects.GetInDirectObjectsRegistry().AllocateNewObjectID();
+  objects.StartNewIndirectObject(id);
+  auto* stream = objects.StartPDFStream(objects.StartDictionary(), true);
+  stream->GetWriteStream()->Write(reinterpret_cast<const IOBasicTypes::Byte*>(contents.data()), contents.size());
+  if (objects.EndPDFStream(stream) != eSuccess) throw std::runtime_error("Cannot write Mushaf PDF stream");
+  return id;
+}
+
+// Keep the invisible text in the same line-sized boxes as the original search layer.
+// Each PDF code maps directly to source text, including marks and CGJs. PDFKit
+// can use the ToUnicode map even when it ignores ActualText on a text span.
+class SearchableText {
+ public:
+  void draw(ObjectsContext& objects, PageContentContext* context, PDFPage* page,
+            TextView source, double x, double y, double span) {
+    if (source.empty()) return;
+
+    std::ostringstream code;
+    code << "q\n";
+    if (source.size() <= maxCodeUnits) {
+      drawRun(objects, page, code, source, x, y, span);
+    } else {
+      // Keep each hex token below the size accepted by Poppler's CMap reader.
+      // ActualText preserves the whole line for readers that honor the span.
+      code << actualText(source);
+      const bool rtl = isRightToLeft(source);
+      std::vector<TextView> runs;
+      for (auto remaining = source; !remaining.empty();) {
+        size_t end = std::min(maxCodeUnits, remaining.size());
+        if (end < remaining.size()) {
+          if (const auto space = remaining.rfind(u' ', end - 1);
+              space != TextView::npos && space != 0) {
+            end = space + 1;
+          } else if (remaining[end - 1] >= 0xD800 && remaining[end - 1] <= 0xDBFF) {
+            --end;
+          }
+        }
+        runs.push_back(remaining.substr(0, end));
+        remaining.remove_prefix(end);
+      }
+      if (rtl) std::reverse(runs.begin(), runs.end());
+      for (const auto run : runs) {
+        const double runWidth = span * static_cast<double>(run.size()) / source.size();
+        drawRun(objects, page, code, run, x, y, runWidth);
+        x += runWidth;
+      }
+      code << "EMC\n";
+    }
+    code << "Q\n";
+    context->WriteFreeCode(code.str());
+  }
+
+  void finish(ObjectsContext& objects) const {
+    for (const auto& font : fonts) {
+      std::ostringstream cmap;
+      cmap << "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+              "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+              "/CMapName /Mushaf-Search-" << font.id << " def\n/CMapType 2 def\n"
+              "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n";
+      // CMaps allow at most 100 mappings in one bfchar block.
+      for (size_t begin = 0; begin < font.text.size(); begin += 100) {
+        const size_t end = std::min(begin + 100, font.text.size());
+        cmap << end - begin << " beginbfchar\n";
+        for (size_t i = begin; i < end; ++i) {
+          cmap << '<' << std::hex << std::setfill('0') << std::setw(2) << i + firstCode << "> <";
+          for (const auto unit : font.text[i]) cmap << std::setw(4) << static_cast<unsigned>(unit);
+          cmap << ">\n" << std::dec;
+        }
+        cmap << "endbfchar\n";
+      }
+      cmap << "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+      const auto unicode = writeStream(objects, cmap.str());
+
+      objects.StartNewIndirectObject(font.id);
+      auto* dictionary = objects.StartDictionary();
+      dictionary->WriteKey("Type"); objects.WriteName("Font");
+      dictionary->WriteKey("Subtype"); objects.WriteName("Type1");
+      dictionary->WriteKey("BaseFont"); objects.WriteName("Helvetica");
+      dictionary->WriteKey("Encoding");
+      auto* encoding = objects.StartDictionary();
+      encoding->WriteKey("Type"); objects.WriteName("Encoding");
+      encoding->WriteKey("Differences"); objects.StartArray();
+      objects.WriteInteger(firstCode);
+      for (size_t i = 0; i < font.text.size(); ++i) objects.WriteName("period");
+      objects.EndArray(); objects.EndDictionary(encoding);
+      dictionary->WriteKey("ToUnicode"); objects.WriteIndirectObjectReference(unicode);
+      objects.EndDictionary(dictionary); objects.EndIndirectObject();
+    }
+  }
+
+ private:
+  static constexpr size_t firstCode = 32;
+  static constexpr size_t maxCodeUnits = 63;
+  struct Font {
+    ObjectIDType id;
+    std::vector<TextString> text;
+  };
+  std::vector<Font> fonts;
+
+  static bool isRightToLeft(TextView source) {
+    auto* unicode = hb_unicode_funcs_get_default();
+    for (const auto character : source) {
+      const auto script = hb_unicode_script(unicode, character);
+      if (script != HB_SCRIPT_COMMON && script != HB_SCRIPT_INHERITED && script != HB_SCRIPT_UNKNOWN)
+        return hb_script_get_horizontal_direction(script) == HB_DIRECTION_RTL;
+    }
+    return false;
+  }
+
+  void drawRun(ObjectsContext& objects, PDFPage* page, std::ostream& code,
+               TextView source, double x, double y, double span) {
+    if (fonts.empty() || fonts.back().text.size() == 256 - firstCode)
+      fonts.push_back({objects.GetInDirectObjectsRegistry().AllocateNewObjectID(), {}});
+    auto& font = fonts.back();
+    const auto glyph = static_cast<unsigned>(font.text.size() + firstCode);
+    font.text.emplace_back(source);
+    const auto name = page->GetResourcesDictionary().AddFontMapping(font.id);
+    code << "BT /" << name << " 10 Tf 3 Tr " << std::max(1.0, span / 2.78)
+         << " 0 0 1 " << x << ' ' << y << " Tm ";
+    writeGlyphCode(code, glyph);
+    code << "ET\n";
+  }
+};
+
 struct Type3Glyph {
   ObjectIDType font;
   unsigned code;
@@ -241,7 +366,7 @@ struct MushafPdfWriter::Impl {
   bool started = false;
   double width, height, unit, insetX = 0, insetTop = 0;
   ObjectIDType frame = 0;
-  ObjectIDType searchFont = 0;
+  SearchableText searchText;
   static constexpr size_t glyphsPerFont = 256;
   struct Icon { Type3Glyph glyph; double width; };
   struct AyahPart { ObjectIDType form = 0; PDFRectangle bounds; };
@@ -306,13 +431,7 @@ struct MushafPdfWriter::Impl {
     }
     commands << drawing;
 
-    auto& objects = writer.GetObjectsContext();
-    const auto streamId = allocateObject();
-    objects.StartNewIndirectObject(streamId);
-    auto* stream = objects.StartPDFStream(objects.StartDictionary(), true);
-    const auto bytes = commands.str();
-    stream->GetWriteStream()->Write(reinterpret_cast<const IOBasicTypes::Byte*>(bytes.data()), bytes.size());
-    require(objects.EndPDFStream(stream) == eSuccess, "Cannot write Type 3 glyph");
+    const auto streamId = writeStream(writer.GetObjectsContext(), commands.str());
 
     const auto code = static_cast<unsigned>(font.glyphs.size());
     font.glyphs.push_back({streamId, advance, bounds});
@@ -462,14 +581,6 @@ struct MushafPdfWriter::Impl {
     info.Creator = PDFTextString(options.creator);
     if (!options.subject.empty()) info.Subject = PDFTextString(options.subject);
     if (!options.keywords.empty()) info.Keywords = PDFTextString(options.keywords);
-    auto& objects = writer.GetObjectsContext();
-    searchFont = allocateObject();
-    objects.StartNewIndirectObject(searchFont);
-    auto* fontDictionary = objects.StartDictionary();
-    fontDictionary->WriteKey("Type"); objects.WriteName("Font");
-    fontDictionary->WriteKey("Subtype"); objects.WriteName("Type1");
-    fontDictionary->WriteKey("BaseFont"); objects.WriteName("Helvetica");
-    objects.EndDictionary(fontDictionary); objects.EndIndirectObject();
     InputByteArrayStream frameStream;
     std::unique_ptr<PDFDocumentCopyingContext> copy;
     std::string surahCodesJson;
@@ -524,14 +635,7 @@ struct MushafPdfWriter::Impl {
     auto* pdfPage = new PDFPage(); pdfPage->SetMediaBox(PDFRectangle(0,0,width,height));
     auto* ctx = writer.StartPageContentContext(pdfPage);
     ctx->cm(1,0,0,1,insetX,0);
-    const auto searchName = pdfPage->GetResourcesDictionary().AddFontMapping(searchFont);
-    const auto searchableLine = [&](TextView source, double x, double y, double span) {
-      std::ostringstream code;
-      code << "q\n" << actualText(source) << "BT /" << searchName
-           << " 10 Tf 3 Tr " << std::max(1.0, span / 2.78)
-           << " 0 0 1 " << x << ' ' << y << " Tm (.) Tj ET\nEMC\nQ\n";
-      ctx->WriteFreeCode(code.str());
-    };
+    auto& objects = writer.GetObjectsContext();
     std::vector<std::pair<TextString,double>> newBookmarks;
     surah = surahBeforePage;
     double sajdaX=0, sajdaY=0; bool sajdaBegun=false;
@@ -563,7 +667,7 @@ struct MushafPdfWriter::Impl {
         writeGlyphCode(title, word.glyph.code);
         title << "ET\nEMC\nQ\n";
         ctx->WriteFreeCode(title.str());
-        searchableLine(text.at(l), x*unit, y, (name.width+word.width)*s*unit);
+        searchText.draw(objects, ctx, pdfPage, text.at(l), x*unit, y, (name.width+word.width)*s*unit);
         const auto number = std::to_string(surah);
         newBookmarks.emplace_back(text.at(l)+u" ("+TextString(number.begin(),number.end())+u")",frameY);
         continue;
@@ -574,7 +678,7 @@ struct MushafPdfWriter::Impl {
       const double fontSize = lineMatrixValue(line.fontSize);
       const int right=options.textWidth+(options.margin<<OtLayout::SCALEBY)-line.xstartposition;
       const double baseline=height-insetTop-line.ystartposition*unit;
-      searchableLine(text.at(l),
+      searchText.draw(objects, ctx, pdfPage, text.at(l),
           (right-line.currentLineWidth*lineScale)*unit, baseline,
           line.currentLineWidth*lineScale*unit);
       ctx->WriteFreeCode("q\n");
@@ -630,6 +734,7 @@ struct MushafPdfWriter::Impl {
   }
   void finish() {
     auto& objects=writer.GetObjectsContext();
+    searchText.finish(objects);
     writeAyahResources(objects);
     writeType3Font(objects, surahFont, ayahResources);
     for (const auto& font : bodyFonts) writeType3Font(objects, font, ayahResources);
