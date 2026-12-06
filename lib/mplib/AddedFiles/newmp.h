@@ -22,6 +22,7 @@ void getPointParam(MP mp, int index, double* x, double* y);
 
 bool getMPPairVariable(MP mp, char* varName, double* x, double* y);
 bool getMPNumVariable(MP mp, const char* varName, double* x);
+bool mp_has_macro(MP mp, const char* macro_name, size_t length);
 bool getMPStringVariable(MP mp, const char* varName, char** x);
 double mp_get_numeric_internal(MP mp, char* n);
 bool getMPBoolVariable(MP mp, const char* varName, int* x);

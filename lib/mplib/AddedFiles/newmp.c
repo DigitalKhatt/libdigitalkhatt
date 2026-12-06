@@ -9,6 +9,19 @@
 #include "mp.c"
 #include "newmp.h"
 
+bool mp_has_macro(MP mp, const char* macro_name, size_t length) {
+  if (!mp || !macro_name || !length) return false;
+  mp_sym symbol = mp_id_lookup(mp, (char*)macro_name, length, false);
+  if (!symbol) return false;
+  int command = eq_type(symbol) % mp_outer_tag;
+  if (command == mp_defined_macro) return true;  // def
+  if (command != mp_tag_token) return false;
+
+  // A vardef is stored on the variable itself, even when it has suffixes.
+  mp_node variable = equiv_node(symbol);
+  if (variable && mp_type(variable) == mp_structured) variable = attr_head(variable);
+  return variable && (mp_type(variable) == mp_unsuffixed_macro || mp_type(variable) == mp_suffixed_macro);
+}
 
 double mp_get_numeric_internal(MP mp, char* n) {
   double ret = 0;

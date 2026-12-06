@@ -66,6 +66,8 @@ class MPFont {
   bool boolVariable(std::string_view name) const;
   bool pairVariable(std::string_view name, double& x, double& y) const;
   std::string stringVariable(std::string_view name) const;
+  // Look up a def or vardef by its single-token name without expanding it.
+  bool hasMacro(std::string_view name) const { return mp_has_macro(mp_, name.data(), name.size()); }
 
   std::vector<MPGlyphPtr> renderedGlyphs() const;
   MPGlyphPtr renderedGlyph(int charCode) const;
