@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <array>
 #include "OtLayout.h"
+#include "SaveCollision.h"
 #include "digitalkhatt/layout/OptimizeLayout.h"
 
 namespace digitalkhatt::layout {
@@ -30,9 +31,7 @@ class PlacementPipeline {
   double emScale_;
   // A caller can edit the collision-only class between solves.
   std::array<std::unordered_map<const GlyphVis*, geometry::GeometrySet>, 2> geometry_;
-  std::unordered_map<const GlyphVis*, geometry::GeometrySet> collisionGeometry_;
-  void collectCollisions(const std::vector<LineLayoutInfo>& page, PlacementPage& result,
-      double minimumGap, std::vector<ConstraintViolation>& violations);
+  SaveCollision saveCollision_;
 };
 
 }  // namespace digitalkhatt::layout

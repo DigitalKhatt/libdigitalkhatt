@@ -272,6 +272,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/Layout/JustificationContext.cpp
   src/otlayout/Layout/GlyphVis.cpp
   src/otlayout/Layout/PlacementPipeline.cpp
+  src/otlayout/Layout/SaveCollision.cpp
   src/otlayout/Layout/MushafLayout.cpp
   src/otlayout/Layout/Lookup.cpp
   src/otlayout/Layout/LookupPatterns.cpp

@@ -1,50 +1,22 @@
 #include "PlacementPipeline.h"
 
 #include <map>
+#include <optional>
 #include <tuple>
 #include "GlyphVis.h"
 #include "digitalkhatt/layout/GlyphCollisionGeometry.h"
-#include "digitalkhatt/layout/CollisionReport.h"
 #include "digitalkhatt/layout/CollisionMarkPolicy.h"
 #include "digitalkhatt/layout/constraints/MarkFrameConstraint.h"
 
 namespace digitalkhatt::layout {
 
 PlacementPipeline::PlacementPipeline(OtLayout& layout, double emScale)
-    : layout_(layout), emScale_(emScale) {}
+    : layout_(layout), emScale_(emScale), saveCollision_(layout) {}
 
-void PlacementPipeline::collectCollisions(const std::vector<LineLayoutInfo>& page,
-                                          PlacementPage& result, double minimumGap, std::vector<ConstraintViolation>& violations) {
-  std::size_t count = 0;
-  for (const auto& line : result.glyphs) count += line.size();
-  result.collisionGeometry.clear();
-  result.collisionGeometry.reserve(count);
-  std::vector<CollisionGlyph> glyphs;
-  glyphs.reserve(count);
-  for (std::size_t l = 0; l < page.size(); ++l) {
-    const auto& line = page[l];
-    // Apply the line transform after solved offsets are rounded in font units.
-    double x = -line.xstartposition;
-    const int y = -(line.ystartposition - (layout_.topSpace() << OtLayout::SCALEBY));
-    int word = 0;
-    for (const auto& g : result.glyphs[l]) {
-      const auto& positioned = line.glyphs[g.glyphIndex];
-      auto* outline = layout_.getGlyph(positioned);
-      auto found = collisionGeometry_.find(outline);
-      if (found == collisionGeometry_.end())
-        found = collisionGeometry_.emplace(outline, geometry::buildConvexPartsFromCubics(
-                                                        geometry::getGlyphCubic(outline->mpPath()), geometry::CUBIC_FLATNESS_TOLERANCE))
-                    .first;
-      x -= positioned.x_advance * line.horizontalScale();
-      const double px = x + positioned.x_offset * line.horizontalScale();
-      const double py = y + positioned.y_offset * line.fontSize;
-      auto& geometry = result.collisionGeometry.emplace_back(found->second.scaleTranslate(
-          line.horizontalScale(), line.fontSize, px, py));
-      glyphs.push_back({&geometry, g.glyphName, g.lineIndex, word, g.isCollisionMark(), line.fontSize});
-      if (isCollisionSpace(g.glyphName)) ++word;
-    }
-  }
-  for (const auto& c : findCollisionContacts(glyphs, minimumGap * emScale_)) {
+static void collectCollisions(CollisionPage page, PlacementPage& result,
+                              std::vector<ConstraintViolation>& violations) {
+  result.collisionGeometry = std::move(page.geometry);
+  for (const auto& c : page.contacts) {
     ConstraintViolation v;
     v.type = ViolationType::GenericGap;
     v.kind = ViolationKind::Hard;
@@ -138,11 +110,14 @@ PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
   }
   auto options = params;
   const bool collisionReport = report && params.toggles.reportGenericGap && params.reportGenericGapCollisionsOnly;
+  const auto collisionPage = collisionReport
+      ? std::optional{saveCollision_.prepare(page, params, CollisionHeadings::Exclude)} : std::nullopt;
+  const double minimumGap = params.collisionReportMinGap * emScale_;
   if (report) {
     auto initialOptions = options;
     initialOptions.maxIters = 0;
     optimizePage(result.glyphs, classes, initialOptions, &result.initialViolations, InitialPositioning::Skip);
-    if (collisionReport) collectCollisions(page, result, params.collisionReportMinGap, result.initialViolations);
+    if (collisionPage) collectCollisions(collisionPage->scan(page, minimumGap), result, result.initialViolations);
   }
   if (!force) options.maxIters = 0;
   optimizePage(result.glyphs, classes, options, report ? &result.violations : nullptr,
@@ -153,7 +128,8 @@ PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
         applySolvedGlyphOffsets(page[l].glyphs[i], result.glyphs[l][i],
                                 page[l].horizontalScale(), page[l].fontSize);
   }
-  if (collisionReport) collectCollisions(page, result, params.collisionReportMinGap, result.violations);
+  // Reuse the outlines, with the rounded offsets that will be exported.
+  if (collisionPage) collectCollisions(collisionPage->scan(page, minimumGap), result, result.violations);
   if (report) {
     using Key = std::tuple<ViolationType, int, int, std::string>;
     const auto key = [](const ConstraintViolation& v) -> Key {
