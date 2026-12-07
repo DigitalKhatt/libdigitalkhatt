@@ -289,10 +289,10 @@ legacy PDF sizing and margin behavior.
 
 The whole-glyph layout export uses DKLY v4. Immediately after `DKLY` and the
 uint16 version, it stores two big-endian uint32 values, `pageWidth` and
-`lineSpacing`, in page-space font units. `lineSpacing` is the minimum baseline distance used for pre-layout and
-XPBD. Each line's saved `x` includes the right margin and is measured inward
-from the right page edge. Page height, baseline Y positions, PDF paper size and
-separate margins are not stored in the binary.
+`lineSpacing`, in page-space font units. `lineSpacing` is the minimum baseline
+distance used for pre-layout and XPBD. Each line's saved `x` includes the right
+margin and is measured inward from the right page edge. Page height, baseline Y
+positions, PDF paper size and separate margins are not stored in the binary.
 
 Regenerate older DKLY v4 exports to use the current header and X-coordinate
 convention.
