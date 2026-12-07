@@ -872,7 +872,7 @@ static std::vector<runtime::StretchWindow> stretchWindows(const std::vector<Word
 static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio,
                                     double currentLineWidth, int spaceWidth,
                                     JustOption justOption,
-                                    FeatureJustificationLayout& layout) {
+                                    FeatureJustificationLayout& layout, bool oldMadinah) {
   auto desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
 
   const auto& lineText = lineTextInfo.lineText;
@@ -885,9 +885,11 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
   result.ayaSpacing = spaceWidth;
 
   if (diff > 0) {
-    const auto spaceCount = lineTextInfo.spaces.size();
-    const double maxStretchPerSpace = std::max(250 - spaceWidth, 0);
-    const double spaceCapacity = maxStretchPerSpace * spaceCount;
+    const int standardBudget = std::max(250 - spaceWidth, 0);
+    result.simpleStretchBudget = oldMadinah ? std::min(100, spaceWidth) : standardBudget;
+    result.ayaStretchBudget = oldMadinah ? std::min(200, spaceWidth * 2) : standardBudget;
+    const double spaceCapacity = result.simpleStretchBudget * lineTextInfo.simpleSpaceIndexes.size()
+                               + result.ayaStretchBudget * lineTextInfo.ayaSpaceIndexes.size();
     const double spaceStretch = std::min(diff, spaceCapacity);
     currentLineWidth += spaceStretch;
 
@@ -986,12 +988,22 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
     tajweedResults = tajweedService.applyTajweedByPage(lines, mushafLayout.find("indopak") != std::string::npos);
   }
 
+  const bool oldMadinah = mushafLayout == "qpc_v1_layout";
   vector<double> naturalWidths;
   naturalWidths.reserve(lines.size());
   const bool fitPage = justOption.justStyle == JustStyle::SameSizeByPage || justOption.justStyle == JustStyle::FontSizeXScale;
   for (const auto& line : lines) {
     const bool needsWidth = line.lineType == LineType::Line || (fitPage && line.width != 0);
-    const double naturalWidth = needsWidth ? getWidth(line.text, justifyFont, {}) : 0;
+    double naturalWidth = 0;
+    if (needsWidth) {
+      if (oldMadinah) {
+        // Keep mark positioning in the widths used for page fit and stretch.
+        runtime::ShapingBuffer positioned{runtime::shape(line.text, justifyFont, {})};
+        naturalWidth = runtime::getBufferWidth(positioned.get());
+      } else {
+        naturalWidth = getWidth(line.text, justifyFont, {});
+      }
+    }
     naturalWidths.push_back(naturalWidth);
     if (!fitPage || line.width == 0) continue;
     const double fontSizeLineWidthRatio = FONTSIZE * emScale / line.width;
@@ -1049,7 +1061,7 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
       justResultByLine.simpleSpacing = spaceWidth;
       justResultByLine.xScale = 1;
     } else {
-      justResultByLine = justifyLine(lineTextInfo, justifyFont, fontSizeLineWidthRatio * fontRatio, naturalWidths[lineIdx], spaceWidth, justOption, layout_);
+      justResultByLine = justifyLine(lineTextInfo, justifyFont, fontSizeLineWidthRatio * fontRatio, naturalWidths[lineIdx], spaceWidth, justOption, layout_, oldMadinah);
     }
 
     hb_font_t* shapeFont = justifyFont;
