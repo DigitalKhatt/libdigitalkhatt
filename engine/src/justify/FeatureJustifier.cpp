@@ -869,6 +869,14 @@ static std::vector<runtime::StretchWindow> stretchWindows(const std::vector<Word
   return windows;
 }
 
+static double lineWidthForFit(const TextString& text, hb_font_t* font,
+                              const vector<hb_feature_t>& features, bool oldMadinah) {
+  if (!oldMadinah) return getWidth(text, font, features);
+  // Keep mark positioning in the widths used for page fit and justification.
+  runtime::ShapingBuffer positioned{runtime::shape(text, font, features)};
+  return runtime::getBufferWidth(positioned.get());
+}
+
 static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio,
                                     double currentLineWidth, int spaceWidth,
                                     JustOption justOption,
@@ -912,7 +920,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
       float xScale = desiredWidth / currentLineWidth;
       auto ff = layout.createFont(font->x_scale / 1000, false);
       hb_font_set_variation(ff, HB_TAG('S', 'C', 'L', 'X'), xScale * 100);
-      auto newCurrentLineWidth = getWidth(lineText, ff, {});
+      auto newCurrentLineWidth = lineWidthForFit(lineText, ff, {}, oldMadinah);
 
       hb_font_destroy(ff);
       if (newCurrentLineWidth < currentLineWidth) {
@@ -939,7 +947,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
                               (uint32_t)1,
                               (unsigned int)0,
                               (unsigned int)-1});
-          auto newCurrentLineWidth = getWidth(lineText, font, features);
+          auto newCurrentLineWidth = lineWidthForFit(lineText, font, features, oldMadinah);
           if (newCurrentLineWidth < currentLineWidth) {
             currentLineWidth = newCurrentLineWidth;
             // Reuse the measured prefix. A zero-width step can still choose
@@ -994,16 +1002,7 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
   const bool fitPage = justOption.justStyle == JustStyle::SameSizeByPage || justOption.justStyle == JustStyle::FontSizeXScale;
   for (const auto& line : lines) {
     const bool needsWidth = line.lineType == LineType::Line || (fitPage && line.width != 0);
-    double naturalWidth = 0;
-    if (needsWidth) {
-      if (oldMadinah) {
-        // Keep mark positioning in the widths used for page fit and stretch.
-        runtime::ShapingBuffer positioned{runtime::shape(line.text, justifyFont, {})};
-        naturalWidth = runtime::getBufferWidth(positioned.get());
-      } else {
-        naturalWidth = getWidth(line.text, justifyFont, {});
-      }
-    }
+    const double naturalWidth = needsWidth ? lineWidthForFit(line.text, justifyFont, {}, oldMadinah) : 0;
     naturalWidths.push_back(naturalWidth);
     if (!fitPage || line.width == 0) continue;
     const double fontSizeLineWidthRatio = FONTSIZE * emScale / line.width;
