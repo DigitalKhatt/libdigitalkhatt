@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 #include "OtLayout.h"
-#include "digitalkhatt/layout/OptParams.h"
+#include "digitalkhatt/layout/OptParamValidation.h"
 
 namespace digitalkhatt {
 
@@ -31,6 +31,16 @@ struct MushafRunOptions {
   layout::OptParams xpbd;
 };
 
+// Apply a partial JSON overlay. Reuse legacyPadding across layers of the same
+// run. Validate the final options after all file and command-line overrides.
+void readPortableSettings(MushafRunOptions& options, std::string_view json,
+                          layout::LegacySearchPadding& legacyPadding);
+void readPortableSettings(layout::OptParams& params, std::string_view json,
+                          layout::LegacySearchPadding& legacyPadding);
+void finalizeSolverSettings(MushafRunOptions& options);
+std::string writePortableSettings(MushafRunOptions options);
+std::string writePortableSettings(const layout::OptParams& params);
+
 inline std::string justifierName(JustType value) {
   switch (value) {
     case JustType::None: return "none";
@@ -57,11 +67,12 @@ inline std::string styleName(JustStyle value) {
     case JustStyle::FontSize: return "font-size";
     case JustStyle::FontSizeXScale: return "font-size-xscale";
     case JustStyle::AdaptiveMargins: return "adaptive-margins";
+    case JustStyle::SCLX: return "sclx";
     default: throw std::runtime_error("Unsupported justification style");
   }
 }
 inline JustStyle parseStyle(const std::string& name) {
-  for (auto value : {JustStyle::None, JustStyle::SameSizeByPage, JustStyle::XScale, JustStyle::FontSize, JustStyle::FontSizeXScale, JustStyle::AdaptiveMargins})
+  for (auto value : {JustStyle::None, JustStyle::SameSizeByPage, JustStyle::XScale, JustStyle::FontSize, JustStyle::FontSizeXScale, JustStyle::AdaptiveMargins, JustStyle::SCLX})
     if (name == styleName(value)) return value;
   throw std::runtime_error("Unknown style: " + name);
 }

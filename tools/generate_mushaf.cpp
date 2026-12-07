@@ -15,7 +15,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <type_traits>
 #include <glaze/glaze.hpp>
 #include "MushafCorpus.h"
 #include "MPFont.h"
@@ -40,89 +39,29 @@ std::string readFile(const fs::path& path) {
   if (!in) throw std::runtime_error("Cannot read " + path.string());
   return {std::istreambuf_iterator<char>(in), {}};
 }
-// Preserve legacy partial overrides across --config and --xpbd-config loads.
-// These fields are migration input only, never live solver parameters.
-struct LegacySearchPadding {
-  std::array<double,5> values{10.0,100.0,15.0,4.0,20.0};
-  double padding() const {
-    return std::max(values[0],values[1])+2.0*std::max({values[2],values[3],values[4]});
-  }
-};
-template<class T> void readJson(T& value, const fs::path& path, LegacySearchPadding* legacyPadding=nullptr) {
-  auto data = readFile(path);
-  // Migrate retired options explicitly; all other unknown keys stay errors.
-  if constexpr (std::is_same_v<T, MushafRunOptions> || std::is_same_v<T, OptParams>) {
-    glz::generic_i64 document;
-    if (const auto error = glz::read_json(document, data))
-      throw std::runtime_error("Invalid JSON in " + path.string() + ": " + glz::format_error(error, data));
-    auto child = [](glz::generic_i64* object, const char* key) -> glz::generic_i64* {
-      if (!object || !object->is_object()) return nullptr;
-      auto& fields = object->get_object();
-      const auto it = fields.find(key);
-      return it == fields.end() ? nullptr : &it->second;
-    };
-    auto* xpbd = &document;
-    if constexpr (std::is_same_v<T, MushafRunOptions>) xpbd = child(xpbd, "xpbd");
-    bool changed = false;
-    if (xpbd && xpbd->is_object()) {
-      LegacySearchPadding defaults;
-      auto& legacy = legacyPadding ? *legacyPadding : defaults;
-      const std::array<const char*,5> keys{
-          "minGapBody","minGapMark","maxShiftBodyX","maxShiftBodyY","maxShiftMark"};
-      auto& fields = xpbd->get_object();
-      bool hasLegacyPadding = false;
-      for (size_t i=0;i<keys.size();++i) {
-        if (auto* old = child(xpbd,keys[i])) {
-          if (!old->is_double() && !old->is_int64())
-            throw std::runtime_error("Invalid legacy padding value: "+std::string(keys[i]));
-          legacy.values[i] = old->as_number();
-          fields.erase(keys[i]);
-          hasLegacyPadding = changed = true;
-        }
-      }
-      if (hasLegacyPadding && !fields.contains("broadphasePadding"))
-        fields["broadphasePadding"] = legacy.padding();
-      for (const auto* key : {"smoothStrength","attachStrength","sepOvershoot",
-          "waqfBaseVicinityMarginFactor","waqfInterLineGap","waqfStackGap","waqfHeightPreferenceBand"})
-        changed |= fields.erase(key) != 0;
-    }
-    if (auto* rehWaw = child(xpbd,"rehWaw"); rehWaw && rehWaw->is_object()) {
-      auto& fields = rehWaw->get_object();
-      if (const auto it = fields.find("belowTipFallback"); it != fields.end()) {
-        const auto legacy = it->second;
-        fields.try_emplace("oneDotBelowTip", legacy);
-        fields.try_emplace("twoDotsBelowTip", legacy);
-        fields.erase("belowTipFallback");
-        changed = true;
-      }
-    }
-    if (auto* toggles = child(xpbd,"toggles"); toggles && toggles->is_object()) {
-      for (const auto* key : {"preserveMarkSemantics","waqfBaseVicinity","returnToAnchor"})
-        changed |= toggles->get_object().erase(key) != 0;
-    }
-    if (auto* compliance = child(xpbd,"compliance"); compliance && compliance->is_object()) {
-      for (const auto* key : {"waqfBaseVicinityLeft","waqfBaseVicinityRight","returnToAnchor"})
-        changed |= compliance->get_object().erase(key) != 0;
-    }
-    if (changed) {
-      data.clear();
-      if (glz::write_json(document, data)) throw std::runtime_error("Cannot normalize " + path.string());
-    }
-  }
+template<class T>
+void readJson(T& value, const fs::path& path) {
+  const auto data = readFile(path);
   if (const auto error = glz::read_json(value, data))
     throw std::runtime_error("Invalid JSON in " + path.string() + ": " + glz::format_error(error, data));
-  if constexpr (std::is_same_v<T, MushafRunOptions>) {
-    // Older snapshots limited only the summary. Carry that setting into the
-    // shared report selection unless the new field is explicitly present.
-    if (data.find("\"summaryLimit\"") != std::string::npos && data.find("\"reportMaxFindings\"") == std::string::npos)
-      value.xpbd.reportMaxFindings = value.summaryLimit;
+}
+template<class T>
+void readSettings(T& value, const fs::path& path, LegacySearchPadding& legacyPadding) {
+  const auto data = readFile(path);
+  try {
+    readPortableSettings(value, data, legacyPadding);
+  } catch (const std::exception& error) {
+    throw std::runtime_error("Invalid settings in " + path.string() + ": " + error.what());
   }
+}
+void writeText(const std::string& text, const fs::path& path) {
+  std::ofstream out(path); out << text << '\n';
+  if (!out) throw std::runtime_error("Cannot write " + path.string());
 }
 template<class T> void writeJson(const T& value, const fs::path& path) {
   std::string text;
   if (glz::write<glz::opts{.prettify=true}>(value, text)) throw std::runtime_error("Cannot serialize run data");
-  std::ofstream out(path); out << text << '\n';
-  if (!out) throw std::runtime_error("Cannot write " + path.string());
+  writeText(text, path);
 }
 std::string utf8(TextView text) {
   std::string result;
@@ -272,7 +211,7 @@ void usage() {
       "  -o, --output PATH          Mushaf PDF (default mushaf.pdf)\n"
       "  --layout NAME              Database layout; aliases qpc, v1, v2, v4\n"
       "  --justifier NAME           none, harfbuzz, madina, indopak, experimental, experimental2, decl-policy\n"
-      "  --style NAME               none, same-size-by-page, xscale, font-size, font-size-xscale, adaptive-margins\n"
+      "  --style NAME               none, same-size-by-page, xscale, font-size, font-size-xscale, adaptive-margins, sclx\n"
       "  --shrink NAME              none, standard, test\n"
       "  --stretch-policy NAME      Declarative stretch policy override\n"
       "  --shrink-policy NAME       Declarative shrink policy override\n"
@@ -346,7 +285,7 @@ int main(int argc,char** argv) {
     std::optional<double> paperHeightOverride;
     // Config is the base; command-line options override it regardless of order.
     for (int i=1;i<argc;++i) if (std::string_view(argv[i])=="--config") {
-      if (++i>=argc) throw std::runtime_error("Missing --config value"); readJson(options,argv[i],&legacyPadding);
+      if (++i>=argc) throw std::runtime_error("Missing --config value"); readSettings(options,argv[i],legacyPadding);
     }
     const auto pageGeometry = [&]() -> digitalkhatt::PageLayout& {
       if (!options.pageLayout) {
@@ -427,7 +366,7 @@ int main(int argc,char** argv) {
       else if (arg=="--resources") options.resources=value();
       else if (arg=="--pdf-resources") options.pdfResources=value();
       else if (arg=="--disable-lookup") options.disabledLookups.push_back(value());
-      else if (arg=="--xpbd-config") readJson(options.xpbd,value(),&legacyPadding);
+      else if (arg=="--xpbd-config") readSettings(options.xpbd,value(),legacyPadding);
       else if (arg=="--same-word-gap") options.xpbd.sameWordGap=std::stod(value());
       else if (arg=="--different-word-gap") options.xpbd.differentWordGap=std::stod(value());
       else if (arg=="--different-line-gap") options.xpbd.differentLineGap=std::stod(value());
@@ -468,30 +407,9 @@ int main(int argc,char** argv) {
     if (options.layout=="qpc" || options.layout=="v2" || options.layout=="v2_layout") options.layout="qpc_v2_layout";
     if (options.layout=="v1" || options.layout=="v1_layout") options.layout="qpc_v1_layout";
     if (options.layout=="v4" || options.layout=="v4_layout") options.layout="qpc_v4_layout";
-    if (options.xpbd.reportMaxFindings<0 || options.xpbd.maxIters<0 || options.xpbd.maxIters>10000 ||
-        !std::isfinite(options.xpbd.broadphasePadding) || options.xpbd.broadphasePadding<0 ||
-        !std::isfinite(options.xpbd.sameWordGap) || options.xpbd.sameWordGap<0 || options.xpbd.sameWordGap>1000 ||
-        !std::isfinite(options.xpbd.differentWordGap) || options.xpbd.differentWordGap<0 || options.xpbd.differentWordGap>1000 ||
-        !std::isfinite(options.xpbd.differentLineGap) || options.xpbd.differentLineGap<0 || options.xpbd.differentLineGap>1000 ||
-        !std::isfinite(options.xpbd.compliance.extraLineSpacing) || options.xpbd.compliance.extraLineSpacing<0 || options.xpbd.compliance.extraLineSpacing>100 ||
-        !std::isfinite(options.xpbd.collisionReportMinGap) || options.xpbd.collisionReportMinGap<0 || options.xpbd.collisionReportMinGap>1000 ||
-        !std::isfinite(options.xpbd.minViolationSeverity) || options.xpbd.minViolationSeverity<0 ||
-        !std::isfinite(options.xpbd.baseVicinityMarkTolerancePercent) || options.xpbd.baseVicinityMarkTolerancePercent<0 || options.xpbd.baseVicinityMarkTolerancePercent>100 ||
-        !std::isfinite(options.xpbd.baseVicinityDotTolerancePercent) || options.xpbd.baseVicinityDotTolerancePercent<0 || options.xpbd.baseVicinityDotTolerancePercent>100 ||
-        !std::isfinite(options.xpbd.waqfLeftDriftTolerancePercent) || options.xpbd.waqfLeftDriftTolerancePercent<0 || options.xpbd.waqfLeftDriftTolerancePercent>1000 ||
-        !std::isfinite(options.xpbd.waqfRightDriftTolerancePercent) || options.xpbd.waqfRightDriftTolerancePercent<0 || options.xpbd.waqfRightDriftTolerancePercent>1000 ||
-        !std::isfinite(options.xpbd.waqfPreviousLineMarginPercent) || options.xpbd.waqfPreviousLineMarginPercent<0 || options.xpbd.waqfPreviousLineMarginPercent>100 ||
-        !std::isfinite(options.xpbd.waqfHorizontalAlignmentBandPercent) || options.xpbd.waqfHorizontalAlignmentBandPercent<0 || options.xpbd.waqfHorizontalAlignmentBandPercent>1000 ||
-        !std::isfinite(options.xpbd.waqfMinHeight) || options.xpbd.waqfMinHeight<0 || options.xpbd.waqfMinHeight>1400 ||
-        !std::isfinite(options.xpbd.waqfEscapeMinGap) || options.xpbd.waqfEscapeMinGap<0 || options.xpbd.waqfEscapeMinGap>1000 ||
-        !std::isfinite(options.xpbd.waqfEscapeStepPercent) || options.xpbd.waqfEscapeStepPercent<0 || options.xpbd.waqfEscapeStepPercent>100 ||
-        !std::isfinite(options.xpbd.waqfEscapeDownStepPercent) || options.xpbd.waqfEscapeDownStepPercent<0 || options.xpbd.waqfEscapeDownStepPercent>100 ||
-        !std::isfinite(options.xpbd.waqfEscapeMaxLeftPercent) || options.xpbd.waqfEscapeMaxLeftPercent<0 || options.xpbd.waqfEscapeMaxLeftPercent>1000 ||
-        options.xpbd.downwardEscape.repeatedCollisions<1 || options.xpbd.downwardEscape.repeatedCollisions>100 ||
-        !std::isfinite(options.xpbd.downwardEscape.maxDescentPercent) || options.xpbd.downwardEscape.maxDescentPercent<0 || options.xpbd.downwardEscape.maxDescentPercent>500 ||
-        !std::isfinite(options.xpbd.downwardEscape.maxBelowBasePercent) || options.xpbd.downwardEscape.maxBelowBasePercent<0 || options.xpbd.downwardEscape.maxBelowBasePercent>500 ||
-        !std::isfinite(options.emScale) || options.emScale<=0 || options.emScale>5 ||
+    if (!std::isfinite(options.emScale) || options.emScale<=0 || options.emScale>5 ||
         options.textWidth<1 || options.textWidth>100000) throw std::runtime_error("Invalid numeric option");
+    finalizeSolverSettings(options);
     if (options.pageLayout) {
       if (bottomMarginControlsHeight) options.pageLayout->setBottomMargin(options.pageLayout->bottomMargin);
       options.pageLayout->matchBottomMarginToHeight();
@@ -503,9 +421,6 @@ int main(int argc,char** argv) {
       options.pageWidthMM = options.pageLayout->paperWidthMM;
       options.pageHeightMM = options.pageLayout->paperHeightMM;
     }
-    if (options.xpbd.reportSort != "severity" && options.xpbd.reportSort != "priority")
-      throw std::runtime_error("--report-sort must be severity or priority");
-    options.summaryLimit=options.xpbd.reportMaxFindings;
     options.font=fs::absolute(options.font).string();
     for (auto* path:{&options.database,&options.resources,&options.pdfResources}) if (!path->empty()) *path=fs::absolute(*path).string();
     if (options.database.empty()) options.database=DIGITALKHATT_QURAN_DATABASE;
@@ -513,7 +428,6 @@ int main(int argc,char** argv) {
     if (options.pdfResources.empty()) options.pdfResources=DIGITALKHATT_PDF_RESOURCES;
     const fs::path project=options.font;
     if (fs::path(options.features).is_relative()) options.features=(project.parent_path()/options.features).string();
-    options.xpbd.toggles.reportViolations=options.report;
     std::set<std::array<int,3>> reviewWords;
     if (!reviewWordsFile.empty()) {
       if (!options.report || !options.xpbd.toggles.reportGenericGap || !options.xpbd.reportGenericGapCollisionsOnly)
@@ -539,7 +453,9 @@ int main(int argc,char** argv) {
     }
     ReviewDocument previews;
     const auto sidecar=[&](std::string_view suffix) { return output.parent_path()/(output.stem().string()+std::string(suffix)); };
-    writeJson(options,sidecar(".settings.json")); if (!extraConfig.empty()) writeJson(options,extraConfig);
+    const auto settings = writePortableSettings(options);
+    writeText(settings,sidecar(".settings.json"));
+    if (!extraConfig.empty()) writeText(settings,extraConfig);
     RunManifest manifest; manifest.options=options;
     for (const auto& path:{project,fs::path(options.features),project.parent_path()/"parameters.json",fs::path(options.database)})
       if (fs::is_regular_file(path)) manifest.sources[path.string()]=checksum(path);

@@ -166,6 +166,7 @@ endif()
 
 add_library(digitalkhatt_layout
   src/layout/GlyphInstance.cpp
+  src/layout/OptParamValidation.cpp
   src/layout/SolverContext.cpp
   src/layout/GapConstraint.cpp
   src/layout/CollisionReport.cpp
@@ -274,6 +275,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/Layout/PlacementPipeline.cpp
   src/otlayout/Layout/SaveCollision.cpp
   src/otlayout/Layout/MushafLayout.cpp
+  src/otlayout/Layout/MushafRunOptions.cpp
   src/otlayout/Layout/Lookup.cpp
   src/otlayout/Layout/LookupPatterns.cpp
   src/otlayout/Layout/OtLayout.cpp
@@ -329,6 +331,9 @@ if(NOT EMSCRIPTEN)
   target_link_libraries(digitalkhatt_pdf PUBLIC digitalkhatt::otlayout PDFHummus::PDFWriter)
 
   if(BUILD_TESTING)
+    add_executable(digitalkhatt_test_mushaf_settings tests/layout/MushafSettingsTest.cpp)
+    target_link_libraries(digitalkhatt_test_mushaf_settings PRIVATE digitalkhatt::otlayout)
+    add_test(NAME digitalkhatt.mushaf_settings COMMAND digitalkhatt_test_mushaf_settings)
     add_executable(digitalkhatt_test_mushaf_layout tests/layout/MushafLayoutTest.cpp)
     target_link_libraries(digitalkhatt_test_mushaf_layout PRIVATE digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
     add_test(NAME digitalkhatt.mushaf_layout COMMAND digitalkhatt_test_mushaf_layout)

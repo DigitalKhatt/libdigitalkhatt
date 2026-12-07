@@ -28,8 +28,8 @@ build/tools/digitalkhatt_generate_mushaf \
 
 The default output is `mushaf.pdf` in the working directory. The CLI defaults
 Force to off unless a settings snapshot or `--force` enables XPBD. The editor
-remembers its Force button state between sessions (off before first use), and
-exports it as `force` in `mushaf.settings.json`. With Force off, positions remain
+saves Force per font when you click **Save Settings** and exports it as `force`
+in `mushaf.settings.json`. With Force off, positions remain
 the justified shaping output. Reports are optional and independent of Force.
 
 The experimental lower-mark placement for `behshape.init` and all
@@ -144,8 +144,9 @@ The legacy JSON key `compliance.rehWawDotTarget` is accepted but has no effect;
 its obsolete GUI control has been removed.
 
 The GUI exposes these defaults under **Placement / Special placements / Reh / Waw
-followed by initial Beh**. They persist between sessions and are included in
-`mushaf.settings.json` under `xpbd`:
+followed by initial Beh**. Edits apply to the open font immediately. Click
+**Save Settings** in Solver Tuning to reuse the values when reopening that font.
+The saved `mushaf.settings.json` includes these values under `xpbd`:
 
 | GUI setting | Snapshot key under `xpbd` | Default |
 | --- | --- | --- |
@@ -211,10 +212,14 @@ build/tools/digitalkhatt_generate_mushaf \
 
 ### Reproduce the current GUI settings
 
-The editor's Generate Mushaf action now writes
-`<font directory>/output/mushaf.settings.json`. It includes the selected font,
-layout, engine, style, shrink policy, page geometry, paper size, line spacing, font scale, Tajweed/Force
-switches, disabled lookups and all solver parameters. Use that snapshot:
+**Settings → Save Settings** in the layout window and **Save Settings** in the
+Solver Tuning dock save the same per-font configuration and write it to
+`<font directory>/output/mushaf.settings.json`. The snapshot includes the selected
+font, layout, engine, fitting and shrink policies, page geometry, font scale,
+Tajweed, Force, disabled lookups and all solver parameters. Reopening a font
+restores its saved preferences. **Generate Mushaf** uses the live configuration
+for the PDF and leaves the saved snapshot intact. To use the saved configuration
+from the CLI:
 
 ```sh
 build/tools/digitalkhatt_generate_mushaf \
@@ -239,14 +244,14 @@ page geometry's aspect ratio. Changing either paper dimension updates the
 other; changing page geometry retains paper width and recalculates height.
 The displayed dimensions use two decimals; the stored dimensions retain full
 precision so display rounding does not change the ratio.
-**OK** saves the values across launches and refreshes the preview; **Cancel**
-does not save, and **Restore defaults** restores the original geometry values.
-The existing saved line-spacing preference is retained.
+**OK** applies the geometry to the open layout and refreshes the preview.
+**Save Settings** stores it for the next time you open the font. **Cancel**
+discards the dialog edits, and **Restore defaults** restores the default geometry.
 
 **Center lines horizontally** selects `Center` instead of `Distribute` when
 creating line inputs, before calling `justifyPage`. It uses the existing centering
 calculation and keeps the selected justification policy. It is off by default
-and is saved across launches and in Generate Mushaf settings snapshots
+and is included in the settings snapshot
 (`pageLayout.centerLines`), so GUI and command-line PDF generation use the same
 alignment. **Restore defaults** also resets this option.
 
