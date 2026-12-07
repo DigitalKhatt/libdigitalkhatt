@@ -3439,14 +3439,19 @@ digitalkhatt::ByteBuffer OtLayout::JTST() {
 
 digitalkhatt::ByteBuffer Just::getOpenTypeTable() {
   digitalkhatt::ByteBuffer afterGsub;
-  afterGsub.writeU16(lastGsubLookups.size());  // lookupCount
+  afterGsub.writeU16(0);  // lookupCount, patched after filtering
+  std::size_t afterGsubCount = 0;
   for (auto* lookup : lastGsubLookups) {
     const auto found = layout->gsublookupsIndexByName.find(lookup->name);
-    if (found != layout->gsublookupsIndexByName.end()) {
-      const auto index = found->second;
-      if (index != -1) afterGsub.writeU16(index);
-    }
+    if (found == layout->gsublookupsIndexByName.end() || found->second == -1) continue;
+    afterGsub.writeU16(found->second);
+    ++afterGsubCount;
   }
+  if (afterGsubCount > std::numeric_limits<std::uint16_t>::max()) {
+    throw std::runtime_error("Too many post-GSUB lookups in JTST");
+  }
+  afterGsub.patchU16(0, static_cast<std::uint16_t>(afterGsubCount));
+
   auto buildSteps = [&](const auto& steps) {
     digitalkhatt::ByteBuffer offsets;
     digitalkhatt::ByteBuffer stepData;
