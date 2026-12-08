@@ -29,7 +29,7 @@ static void postGsub(hb_buffer_t* buffer, hb_font_t*, void* data) {
 static hb_bool_t message(hb_buffer_t*, hb_font_t*, const char* text, void* data) {
   auto& state = *static_cast<State*>(data);
   ++state.messages;
-  return !(state.skipGsub && std::strcmp(text, "start table GSUB") == 0);
+  return !(state.skipGsub && std::strncmp(text, "start table GSUB", sizeof("start table GSUB") - 1) == 0);
 }
 
 static void shape(hb_font_t* font, hb_buffer_t* buffer, bool changed = true) {

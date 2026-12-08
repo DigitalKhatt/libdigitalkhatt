@@ -155,7 +155,7 @@ PatternPreview previewLookupPattern(OtLayout& layout, const std::string& name,
   };
   collect(name);
   {
-    OT::hb_ot_apply_context_t c(1u, font, buffer);
+    OT::hb_ot_apply_context_t c(1u, font, buffer, font->face->table.GPOS->get_blob());
     c.set_recurse_func(OT::PosLookup::template dispatch_recurse_func<OT::hb_ot_apply_context_t>);
     c.set_lookup_mask(1);
     c.set_auto_zwj(1);

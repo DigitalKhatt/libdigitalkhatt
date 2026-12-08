@@ -32,7 +32,6 @@ struct Result {
 static Result shape(hb_font_t* font, const char* text, int target,
                     bool forceWide = false, hb_tag_t extra = HB_TAG_NONE) {
   const hb_feature_t features[] = {
-      {HB_TAG('s','h','r','1'), 10, unsigned(-1), 0},
       {HB_TAG('t','j','w','d'), 0, 0, unsigned(-1)},
       {HB_TAG('w','d','e','n'), unsigned(forceWide), 0, unsigned(-1)},
       {HB_TAG('k','e','r','n'), 1, 0, unsigned(-1)},
@@ -71,7 +70,6 @@ static void checkPublicApi(hb_font_t* font) {
   auto* buffer = hb_buffer_create();
   const char* ot[] = {"ot", nullptr};
   const char* missing[] = {"missing-shaper", nullptr};
-  const hb_feature_t features[] = {{HB_TAG('s','h','r','1'), 10, unsigned(-1), 0}};
   auto prepare = [&] {
     hb_buffer_clear_contents(buffer);
     hb_buffer_add_utf8(buffer, "هم", -1, 0, -1);
@@ -81,7 +79,7 @@ static void checkPublicApi(hb_font_t* font) {
   auto justify = [&](int low, int high, float knownWidth, const char* const* shapers) {
     hb_tag_t axis = HB_TAG('t','e','s','t');
     float value = -1;
-    require(hb_shape_justify(font, buffer, features, 1, shapers, low, high, &knownWidth, &axis, &value),
+    require(hb_shape_justify(font, buffer, nullptr, 0, shapers, low, high, &knownWidth, &axis, &value),
             "Expected a successful justification call");
     require(axis == HB_TAG_NONE && value == 0, "Unexpected font-wide variation axis");
     unsigned count;
@@ -92,7 +90,7 @@ static void checkPublicApi(hb_font_t* font) {
     return measured;
   };
   auto natural = [&](const char* const* shapers) {
-    require(hb_shape_full(font, buffer, features, 1, shapers), "Expected ordinary shaping");
+    require(hb_shape_full(font, buffer, nullptr, 0, shapers), "Expected ordinary shaping");
     unsigned count;
     const auto* positions = hb_buffer_get_glyph_positions(buffer, &count);
     int width = 0;
@@ -104,9 +102,21 @@ static void checkPublicApi(hb_font_t* font) {
   prepare();
   require(justify(width - 50, width + 50, 0, ot) == width, "Natural width lies inside the interval");
   prepare();
-  hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_VERIFY);
   require(justify(1077, 1100, width, ot) == 1077, "Stretch to the lower edge of a range");
-  hb_buffer_set_flags(buffer, HB_BUFFER_FLAG_DEFAULT);
+  auto* firstRun = hb_buffer_create();
+  hb_buffer_append(firstRun, buffer, 0, -1);
+  prepare();
+  justify(1077, 1100, width, ot);
+  require(hb_buffer_diff(buffer, firstRun, HB_CODEPOINT_INVALID, 0) == HB_BUFFER_DIFF_FLAG_EQUAL,
+          "Repeated JTST shaping must reproduce the same glyphs, clusters, flags and positions");
+  const auto* info = hb_buffer_get_glyph_infos(buffer, nullptr);
+  const auto* firstInfo = hb_buffer_get_glyph_infos(firstRun, nullptr);
+  const auto* pos = hb_buffer_get_glyph_positions(buffer, nullptr);
+  const auto* firstPos = hb_buffer_get_glyph_positions(firstRun, nullptr);
+  for (unsigned i = 0; i < hb_buffer_get_length(buffer); ++i)
+    require(info[i].instance_id == firstInfo[i].instance_id && pos[i].instance_id == firstPos[i].instance_id,
+            "Repeated JTST shaping must reproduce both instance IDs");
+  hb_buffer_destroy(firstRun);
   prepare();
   require(natural(ot) == width, "A reused buffer must return to ordinary shaping");
   for (const char** available = hb_shape_list_shapers(); *available; ++available) {
@@ -159,9 +169,27 @@ int main(int argc, char** argv) {
     hb_font_destroy(font);
 
     layout.loadLookupFile(argv[2]);
+    auto lookup = [&](const char* name) { return layout.lookups.at(layout.lookupsIndexByName.at(name)); };
+    const auto firstTable = layout.JTST();
     font = layout.createFont(1);
     const char* text = "ه ";
     const auto base = shape(font, text, 0), joined = shape(font, text, 0, true);
+    require(firstTable == layout.JTST(), "JTST lookup indices must be independent of table request order");
+    constexpr hb_tag_t shared = HB_TAG('b','o','t','h');
+    const auto ordinary = shape(font, text, 0, false, shared);
+    require(ordinary.width == base.width + 90, "Ordinary shaping must apply the shared GPOS lookup");
+    require(shape(font, text, base.width + 40, false, shared).width == base.width + 40,
+            "JTST must run its featureless lookup and reserve the shared lookup for step two");
+    require(shape(font, text, base.width + 130, false, shared).width == base.width + 130,
+            "The second GPOS step must keep the first lookup active");
+    require(shape(font, text, base.width + 210).width == base.width + 210,
+            "Every occurrence of a GPOS lookup in a JTST step must run");
+    require(shape(font, text, 0, false, shared).advances == ordinary.advances,
+            "JTST must preserve ordinary feature selection outside the call");
+    hb_font_destroy(font);
+
+    layout.justTable.stretchSteps = {{true, {lookup("widen")}}};
+    font = layout.createFont(1);
     require(base.glyphs.size() == 2 && joined.glyphs.size() == 2 &&
             base.glyphs[0] == joined.glyphs[0] && joined.advances[0] - base.advances[0] == 750,
             "Changing heh must kern its unchanged space neighbour");
@@ -172,7 +200,6 @@ int main(int argc, char** argv) {
     require(shape(font, text, base.width, true).width == base.width, "Shrink must fit at equality");
     hb_font_destroy(font);
 
-    auto lookup = [&](const char* name) { return layout.lookups.at(layout.lookupsIndexByName.at(name)); };
     layout.justTable.lastGsubLookups = {lookup("finish")};
     font = layout.createFont(1);
     const auto finished = shape(font, text, 0, false, HB_TAG('r','e','f','a'));
@@ -207,6 +234,29 @@ int main(int argc, char** argv) {
             "An intermediate axis setting must fit using the positioned capacity");
     require(shape(font, text, full.width, false, fixedJoin).instances == full.instances,
             "The entire axis range must be available at the positioned endpoint");
+    hb_font_destroy(font);
+
+    layout.justTable.shrinkSteps = {{false, {lookup("fixed.join"), lookup("first.space")}}};
+    font = layout.createFont(1);
+    require(shape(font, text, 1).width == fixed.width + 40, "SinglePos after CursivePos must add 40");
+    hb_font_destroy(font);
+    layout.justTable.shrinkSteps = {{false, {lookup("first.space"), lookup("fixed.join")}}};
+    font = layout.createFont(1);
+    require(shape(font, text, 1).width == fixed.width, "CursivePos after SinglePos must replace the space advance");
+    hb_font_destroy(font);
+
+    layout.justTable.stretchSteps = {{false, {lookup("first.space")}}};
+    layout.justTable.shrinkSteps = {{false, {lookup("second.space")}}};
+    font = layout.createFont(1);
+    require(shape(font, text, base.width + 40, false, shared).width == base.width + 40,
+            "A shared shrink lookup must remain reserved when the line stretches");
+    hb_font_destroy(font);
+
+    layout.justTable.shrinkSteps.clear();
+    layout.allFeatures["shr1"].insert(lookup("second.space"));
+    font = layout.createFont(1);
+    require(shape(font, text, base.width + 130, false, HB_TAG('s','h','r','1')).width == base.width + 130,
+            "An ordinary feature remains active when its lookup is outside the JTST schedule");
     hb_font_destroy(font);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

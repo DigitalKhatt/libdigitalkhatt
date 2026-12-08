@@ -41,7 +41,20 @@ feature afix {
     pos cursive space <anchor 90 0> <anchor NULL>;
   } fixed.join;
 } afix;
+lookup second.space {
+  feature inherited;
+  pos space <0 0 90 0>;
+} second.space;
+lookup first.space {
+  pos space <0 0 40 0>;
+} first.space;
+feature both { lookup second.space; } both;
 table(just) {
-  stretch { lookup widen; }
+  stretch {
+    lookup first.space;
+    lookup second.space;
+    step { lookup first.space; lookup first.space; }
+    lookup widen;
+  }
   shrink { lookup narrow; }
 };

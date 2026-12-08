@@ -985,23 +985,26 @@ digitalkhatt::ByteBuffer OtLayout::getScriptList(int featureCount) {
   return scriptList;
 }
 
+// The JTST, GSUB and GPOS writers must assign identical LookupList indices
+// regardless of the order in which HarfBuzz requests their tables.
+static void forEachTableLookup(const OtLayout& layout, bool gsub, auto visit) {
+  std::uint16_t index = 0;
+  for (auto* lookup : layout.lookups) {
+    if (lookup->isGsubLookup() != gsub || layout.disabledLookupNames().contains(lookup->name)) continue;
+    if (!layout.isExtended() && (lookup->type == Lookup::fsmgsub || lookup->type == Lookup::complexChain)) continue;
+    visit(lookup, index++);
+  }
+}
+
 digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup*>& lookups, std::map<std::string, std::set<std::uint16_t>>& allFeatures,
                                                  std::map<std::string, int>& lookupsIndexByName) {
   allFeatures.clear();
   lookupsIndexByName.clear();
   lookups.clear();
-
-  for (auto lookup : this->lookups) {
-    if (!disabledLookups.contains(lookup->name) &&
-        (extended || (lookup->type != Lookup::fsmgsub && lookup->type != Lookup::complexChain))) {
-      if (isgsub == lookup->isGsubLookup()) {
-        std::uint16_t lookupIndex = lookups.size();
-
-        lookupsIndexByName[lookup->name] = lookupIndex;
-        lookups.push_back(lookup);
-      }
-    }
-  }
+  forEachTableLookup(*this, isgsub, [&](Lookup* lookup, std::uint16_t index) {
+    lookupsIndexByName[lookup->name] = index;
+    lookups.push_back(lookup);
+  });
 
   for (const auto& [featureName, featureLookups] : this->allFeatures) {
     for (auto lookup : featureLookups) {
@@ -1596,7 +1599,7 @@ void OtLayout::applyJustFeature(hb_buffer_t* buffer, bool& needgpos, double& dif
 
   hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(copy_buffer, &glyph_count);
 
-  OT::hb_ot_apply_context_t c(table_index, shapefont, buffer);
+  OT::hb_ot_apply_context_t c(table_index, shapefont, buffer, shapefont->face->table.GSUB->get_blob());
   c.set_recurse_func(OT::SubstLookup::template dispatch_recurse_func<
                      OT::hb_ot_apply_context_t>);
   std::vector<std::uint16_t> list(this->allGsubFeatures[feature].begin(),
@@ -1842,7 +1845,7 @@ void OtLayout::applyJustFeature_old(hb_buffer_t* buffer, bool& needgpos, double&
 
   hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(copy_buffer, &glyph_count);
 
-  OT::hb_ot_apply_context_t c(table_index, shapefont, buffer);
+  OT::hb_ot_apply_context_t c(table_index, shapefont, buffer, shapefont->face->table.GSUB->get_blob());
   c.set_recurse_func(OT::SubstLookup::template dispatch_recurse_func<
                      OT::hb_ot_apply_context_t>);
   std::vector<std::uint16_t> list(this->allGsubFeatures[feature].begin(),
@@ -2154,42 +2157,18 @@ void OtLayout::jutifyLine_old(hb_font_t* shapefont, hb_buffer_t* text_buffer, in
 }
 
 void OtLayout::jutifyLine(hb_font_t* shapefont, hb_buffer_t* text_buffer, int lineWidth, bool tajweedColor) {
-  hb_feature_t features[2];
-
-  features[0].tag = HB_TAG('s', 'h', 'r', '1');
-  features[0].value = 10;
-  features[0].start = -1;
-  features[0].end = 0;
-
-  features[1].tag = HB_TAG('t', 'j', 'w', 'd');
-  if (tajweedColor) {
-    features[1].value = 1;
-  } else {
-    features[1].value = 0;
-  }
-  features[1].start = 0;
-  features[1].end = -1;
-
-  JustificationInProgress = applyJustification;  // true;
+  const hb_feature_t color{HB_TAG('t', 'j', 'w', 'd'), unsigned(tajweedColor),
+                           HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END};
+  JustificationInProgress = applyJustification;
 #ifndef HB_NO_JUSTIFICATION
   if (applyJustification && lineWidth > 0) {
     float advance = 0, axisValue = 0;
     hb_tag_t axis = HB_TAG_NONE;
-    hb_shape_justify(shapefont, text_buffer, features, 2, nullptr, lineWidth, lineWidth,
+    hb_shape_justify(shapefont, text_buffer, &color, 1, nullptr, lineWidth, lineWidth,
                      &advance, &axis, &axisValue);
   } else
 #endif
-    hb_shape(shapefont, text_buffer, features, 2);
-  /*
-  if (tajweedColor) {
-    hb_feature_t color_fea{ HB_TAG('t', 'j', 'w', 'd'),0,0,(unsigned int)-1 };
-    color_fea.value = 1;
-
-    hb_shape(shapefont, text_buffer, &color_fea, 1);
-  }
-  else {
-    hb_shape(shapefont, text_buffer, nullptr, 0);
-  }*/
+    hb_shape(shapefont, text_buffer, &color, 1);
   JustificationInProgress = false;
 }
 
@@ -3432,12 +3411,16 @@ digitalkhatt::ByteBuffer OtLayout::JTST() {
 }
 
 digitalkhatt::ByteBuffer Just::getOpenTypeTable() {
+  std::unordered_map<const Lookup*, std::uint16_t> gsubIndices, gposIndices;
+  forEachTableLookup(*layout, true, [&](Lookup* lookup, std::uint16_t index) { gsubIndices.emplace(lookup, index); });
+  forEachTableLookup(*layout, false, [&](Lookup* lookup, std::uint16_t index) { gposIndices.emplace(lookup, index); });
+
   digitalkhatt::ByteBuffer afterGsub;
   afterGsub.writeU16(0);  // lookupCount, patched after filtering
   std::size_t afterGsubCount = 0;
   for (auto* lookup : lastGsubLookups) {
-    const auto found = layout->gsublookupsIndexByName.find(lookup->name);
-    if (found == layout->gsublookupsIndexByName.end() || found->second == -1) continue;
+    const auto found = gsubIndices.find(lookup);
+    if (found == gsubIndices.end()) continue;
     afterGsub.writeU16(found->second);
     ++afterGsubCount;
   }
@@ -3451,15 +3434,11 @@ digitalkhatt::ByteBuffer Just::getOpenTypeTable() {
     digitalkhatt::ByteBuffer stepData;
     uint16_t currentOffset = 2 + 2 * steps.size();
     for (const auto& step : steps) {
-      std::vector<int> lookupIndexes;
+      std::vector<std::uint16_t> lookupIndexes;
+      const auto& indices = step.gsub ? gsubIndices : gposIndices;
       for (auto* lookup : step.lookups) {
-        const auto& indexes = step.gsub ? layout->gsublookupsIndexByName
-                                        : layout->gposlookupsIndexByName;
-        const auto found = indexes.find(lookup->name);
-        if (found != indexes.end()) {
-          const auto index = found->second;
-          if (index != -1) lookupIndexes.push_back(index);
-        }
+        const auto found = indices.find(lookup);
+        if (found != indices.end()) lookupIndexes.push_back(found->second);
       }
       offsets.writeU16(currentOffset);          // stepOffset
       stepData.writeU32(step.gsub);             // isGsub
