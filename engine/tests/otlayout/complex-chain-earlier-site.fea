@@ -1,0 +1,10 @@
+lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
+feature ctxt {
+  lookup earlier.site {
+    feature ctxt;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
+    };
+  } earlier.site;
+} ctxt;

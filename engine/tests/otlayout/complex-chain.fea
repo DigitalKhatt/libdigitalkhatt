@@ -1,7 +1,11 @@
 lookup change { sub heh.isol by heh.init; } change;
 lookup second { sub heh.init by heh.medi; } second;
 lookup other { sub heh.isol by heh.medi; } other;
-lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
+# A second call on the same target produces a different glyph in the tests.
+lookup markbeh {
+  sub behshape.medi by behshape.medi.expa;
+  sub behshape.medi.expa by heh.medi;
+} markbeh;
 lookup make.mark { sub heh.isol by fatha; } make.mark;
 lookup change.waw { sub waw.isol by heh.init; } change.waw;
 
@@ -48,6 +52,44 @@ feature intr {
   } interior;
 } intr;
 
+feature wind {
+  lookup fixed.suffix {
+    feature wind;
+    lookupflag IgnoreMarks;
+    complex {
+      [behshape.medi meem.medi]* behshape.medi lookup markbeh behshape.medi meem.medi ^;
+      heh.isol lookup change ^;
+    };
+  } fixed.suffix;
+} wind;
+
+feature uniq {
+  lookup unique.site {
+    feature uniq;
+    complex { behshape.init waw.isol meem.medi* behshape.medi lookup markbeh [behshape.medi meem.medi]* meem.fina; };
+  } unique.site;
+} uniq;
+
+feature site {
+  lookup separate.sites {
+    feature site;
+    complex {
+      heh.isol lookup change meem.medi* behshape.medi lookup markbeh meem.medi* meem.fina ^;
+    };
+  } separate.sites;
+} site;
+
+feature last {
+  lookup repeated.site {
+    feature last;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init waw.isol [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        [behshape.medi meem.medi]* meem.fina ^;
+    };
+  } repeated.site;
+} last;
+
 feature prio {
   lookup priority {
     feature prio;
@@ -91,3 +133,58 @@ feature hist {
     complex { alef.isol{255} $ heh.isol lookup change ^; };
   } maximum.backup;
 } hist;
+
+# A, B, C, D and F are distinct glyphs. The last B can also begin the next group.
+feature nest {
+  lookup nested.groups {
+    feature nest;
+    lookupflag IgnoreMarks;
+    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+              behshape.medi lookup markbeh; };
+  } nested.groups;
+} nest;
+
+feature ntal {
+  lookup nested.tail {
+    feature ntal;
+    lookupflag IgnoreMarks;
+    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+              behshape.medi lookup markbeh meem.medi* heh.isol; };
+  } nested.tail;
+} ntal;
+
+feature nctx {
+  lookup competing.groups {
+    feature nctx;
+    complex {
+      ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi lookup markbeh;
+      behshape.medi meem.fina meem.fina behshape.medi heh.isol lookup change ^;
+    };
+  } competing.groups;
+} nctx;
+
+feature nbak {
+  lookup groups.with.backtrack {
+    feature nbak;
+    complex {
+      (behshape.medi meem.fina meem.fina)+ behshape.medi lookup markbeh;
+      alef.isol{12} $ heh.isol lookup change ^;
+    };
+  } groups.with.backtrack;
+} nbak;
+
+feature ntag {
+  lookup tagged.groups {
+    feature ntag;
+    complex { ((alef.isol | meem.medi waw.isol?)* behshape.medi lookup markbeh
+                meem.fina meem.fina)+ heh.isol ^; };
+  } tagged.groups;
+} ntag;
+
+feature gext {
+  lookup group.exit {
+    feature gext;
+    complex { (alef.isol behshape.medi)+ lookup markbeh heh.isol ^; };
+  } group.exit;
+} gext;

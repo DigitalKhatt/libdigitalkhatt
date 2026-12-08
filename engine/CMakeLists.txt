@@ -268,6 +268,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/FeaParser/just.cpp
   src/otlayout/FeaParser/fsm.cpp
   src/otlayout/FeaParser/ComplexChainCompiler.cpp
+  src/otlayout/FeaParser/ComplexChainGraph.cpp
   ${BISON_OtLayoutFeaParser_OUTPUTS}
   ${FLEX_OtLayoutFeaScanner_OUTPUTS}
   src/otlayout/qurantext/surahs.cpp
