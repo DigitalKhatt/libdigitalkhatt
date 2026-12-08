@@ -213,6 +213,7 @@ class OtLayout {
 
   void parseFeatureFile(std::string fileName);
   hb_font_t* createFont(double scale, bool newFace = true);
+  hb_font_t* createFont(double scale, bool newFace, bool nativePositioning);
   std::unordered_set<std::uint16_t> classtoUnicode(const std::string& className);
   std::unordered_set<std::uint16_t> regexptoUnicode(const std::string& regexp);
 

@@ -1,0 +1,6 @@
+feature ctxt {
+  lookup unbounded.history {
+    feature ctxt;
+    complex { waw.isol* $ heh.isol ^; };
+  } unbounded.history;
+} ctxt;

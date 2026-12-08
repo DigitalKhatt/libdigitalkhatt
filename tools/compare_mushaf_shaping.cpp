@@ -386,7 +386,6 @@ ShapeTrace traceShape(const TextString& text, hb_font_t* font,
   hb_buffer_set_script(buffer, HB_SCRIPT_ARABIC);
   hb_buffer_set_language(buffer, hb_language_from_string("ar", -1));
   hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
-  buffer->useCallback = true;
   hb_buffer_add_utf16(buffer, reinterpret_cast<const std::uint16_t*>(text.data()),
                       static_cast<int>(text.size()), 0,
                       static_cast<int>(text.size()));
@@ -418,7 +417,7 @@ ShapeTrace traceShape(const TextString& text, hb_font_t* font,
 
 void traceShrinkFeatures(const TextString& text, OtLayout& sourceLayout,
                          OpenTypeProvider& otProvider, int page, int line) {
-  auto* sourceFont = sourceLayout.createFont(1, false);
+  auto* sourceFont = sourceLayout.createFont(1, false, true);
   auto* otFont = otProvider.createFont(1, false);
   std::vector<hb_feature_t> features;
   std::cout << "Shrink trace page " << page << ", line " << line << '\n';

@@ -1,0 +1,7 @@
+lookup split { sub heh.isol by heh.init space; } split;
+feature ctxt {
+  lookup length.change {
+    feature ctxt;
+    complex { heh.isol lookup split ^; };
+  } length.change;
+} ctxt;

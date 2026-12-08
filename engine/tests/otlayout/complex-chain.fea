@@ -1,0 +1,93 @@
+lookup change { sub heh.isol by heh.init; } change;
+lookup second { sub heh.init by heh.medi; } second;
+lookup other { sub heh.isol by heh.medi; } other;
+lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
+lookup make.mark { sub heh.isol by fatha; } make.mark;
+lookup change.waw { sub waw.isol by heh.init; } change.waw;
+
+feature bkcm {
+  lookup optional.backup {
+    feature bkcm;
+    lookupflag IgnoreMarks;
+    complex { alef.isol? waw.isol $ heh.isol lookup change ^; };
+  } optional.backup;
+} bkcm;
+
+feature bkst {
+  lookup strict.backup {
+    feature bkst;
+    lookupflag IgnoreMarks;
+    complex { alef.isol waw.isol $ heh.isol lookup change ^; };
+  } strict.backup;
+} bkst;
+
+feature twop {
+  lookup two.passes {
+    feature twop;
+    complex { heh.isol lookup change ^; };
+    complex { heh.init lookup second ^; };
+  } two.passes;
+} twop;
+
+feature plst {
+  lookup penultimate {
+    feature plst;
+    lookupflag IgnoreMarks;
+    complex { behshape.medi* behshape.medi lookup markbeh behshape.medi; };
+  } penultimate;
+} plst;
+
+feature intr {
+  lookup interior {
+    feature intr;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        behshape.medi lookup markbeh [behshape.medi meem.medi]* meem.fina ^;
+    };
+  } interior;
+} intr;
+
+feature prio {
+  lookup priority {
+    feature prio;
+    complex {
+      heh.isol lookup change ^;
+      heh.isol lookup other waw.isol ^;
+      heh.isol lookup change waw.isol ^;
+    };
+  } priority;
+} prio;
+
+feature elig {
+  lookup changed.eligibility {
+    feature elig;
+    lookupflag IgnoreMarks;
+    complex {
+      heh.isol lookup make.mark ^;
+      alef.isol $ waw.isol lookup change.waw ^;
+    };
+  } changed.eligibility;
+} elig;
+
+feature ordr {
+  lookup ordered.calls {
+    feature ordr;
+    complex { heh.isol lookup change lookup second ^; };
+  } ordered.calls;
+} ordr;
+
+feature alts {
+  lookup delayed.choice {
+    feature alts;
+    complex { (heh.isol lookup change meem.medi* waw.isol |
+               heh.isol lookup other meem.medi* alef.isol) ^; };
+  } delayed.choice;
+} alts;
+
+feature hist {
+  lookup maximum.backup {
+    feature hist;
+    complex { alef.isol{255} $ heh.isol lookup change ^; };
+  } maximum.backup;
+} hist;

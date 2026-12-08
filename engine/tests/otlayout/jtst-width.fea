@@ -1,0 +1,47 @@
+lookup widen {
+  feature wden;
+  sub heh.isol by heh.init;
+} widen;
+lookup narrow {
+  feature nrro;
+  sub heh.init by heh.isol;
+} narrow;
+lookup neighbour {
+  feature kern;
+  pos heh.init <0 0 0 0> space <0 0 750 0>;
+} neighbour;
+feature kern { lookup neighbour; } kern;
+lookup finish {
+  feature fnsh;
+  sub heh.init by heh.init.beforemeem;
+} finish;
+lookup split {
+  feature splt;
+  sub heh.isol by heh.init space;
+} split;
+feature fnsh { lookup finish; } fnsh;
+feature splt { lookup split; } splt;
+feature refa {
+  lookup reference {
+    feature refa;
+    sub heh.isol by heh.init.beforemeem;
+  } reference;
+} refa;
+feature axsp {
+  lookup expa.axis.space {
+    feature axsp;
+    sub callback space expfactors 0 1 0 0;
+  } expa.axis.space;
+} axsp;
+feature afix {
+  lookup fixed.join {
+    feature afix;
+    lookupflag RightToLeft;
+    pos cursive heh.isol <anchor NULL> <anchor 0 0>;
+    pos cursive space <anchor 90 0> <anchor NULL>;
+  } fixed.join;
+} afix;
+table(just) {
+  stretch { lookup widen; }
+  shrink { lookup narrow; }
+};

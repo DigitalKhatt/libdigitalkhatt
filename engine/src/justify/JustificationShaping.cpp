@@ -295,9 +295,6 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
                        const vector<hb_feature_t>& features) {
   hb_buffer_set_segment_properties(buffer, &savedprops);
   hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
-  buffer->justContext = nullptr;
-  buffer->useCallback = true;
-  buffer->justifyLine = false;
   // Supplying the source line preserves Arabic joining across a cut. Clusters
   // and feature ranges are relative to the source, including for an RTL run.
   hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(text.data()), static_cast<int>(text.size()), start, length);

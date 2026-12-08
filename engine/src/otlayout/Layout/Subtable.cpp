@@ -97,6 +97,18 @@ double normalizedTatweel(const OtLayout& layout, std::uint16_t glyph,
   return value / denominator;
 }
 
+digitalkhatt::ByteBuffer serializeSubstitutionParameters(
+    const OtLayout& layout, std::uint16_t glyph, GlyphParameters parameters) {
+  if (layout.useNormAxisValues) {
+    for (digitalkhatt::GlyphAxisId axis = 2; axis < parameters.size(); ++axis)
+      if (parameters.value(axis) != 0)
+        throw std::runtime_error("Normalized custom substitutions support only tatweels");
+    parameters.lefttatweel = normalizedTatweel(layout, glyph, parameters.lefttatweel, true);
+    parameters.righttatweel = normalizedTatweel(layout, glyph, parameters.righttatweel, false);
+  }
+  return serializeParameterAdjustments(layout, parameters);
+}
+
 digitalkhatt::ByteBuffer makeCoverage(
     const std::vector<std::uint16_t>& sortedGlyphs) {
   digitalkhatt::ByteBuffer format1;
@@ -346,19 +358,8 @@ digitalkhatt::ByteBuffer SingleSubtableWithParameters::getOpenTypeTable(bool ext
   std::size_t parameterDataSize = 0;
   parameterSets.reserve(glyphCount);
   for (const auto& [glyphCode, substitution] : subst) {
-    auto parameters = substitutionParameters(substitution);
-    if (m_layout->useNormAxisValues) {
-      for (digitalkhatt::GlyphAxisId axis = 2; axis < parameters.size(); ++axis)
-        if (parameters.value(axis) != 0)
-          throw std::runtime_error(
-              "Normalized custom substitutions support only tatweels");
-      parameters.lefttatweel = normalizedTatweel(
-          *m_layout, substitution.glyphCode, parameters.lefttatweel, true);
-      parameters.righttatweel = normalizedTatweel(
-          *m_layout, substitution.glyphCode, parameters.righttatweel, false);
-    }
-    parameterSets.push_back(
-        serializeParameterAdjustments(*m_layout, parameters));
+    parameterSets.push_back(serializeSubstitutionParameters(
+        *m_layout, substitution.glyphCode, substitutionParameters(substitution)));
     parameterDataSize += parameterSets.back().size();
   }
 
@@ -1392,11 +1393,8 @@ digitalkhatt::ByteBuffer AlternateSubtableWithParameters::getOpenTypeTable(bool 
       set << static_cast<std::uint16_t>(alternateGlyph.code);
     set << alternateCount;
     for (const auto& alternateGlyph : seqtable) {
-      if (m_layout->useNormAxisValues)
-        throw std::runtime_error(
-            "Normalized alternate parameter values are not implemented");
-      auto parameters =
-          serializeParameterAdjustments(*m_layout, alternateGlyph.parameters);
+      auto parameters = serializeSubstitutionParameters(
+          *m_layout, alternateGlyph.code, alternateGlyph.parameters);
       set << checkedU16(parameterOffset,
                         "AlternateSubst parameter-set offset");
       parameterOffset += parameters.size();

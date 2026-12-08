@@ -21,6 +21,8 @@
 
 
 
+struct ComplexChainSubtable;
+
 namespace feayy {
 
 
@@ -94,6 +96,7 @@ namespace feayy {
           : number_{ number } {}
 
       DFA computeDFA(OtLayout& layout);
+      void compileComplexChain(OtLayout& layout, ComplexChainSubtable& result) const;
 
 
   protected:
@@ -111,17 +114,8 @@ namespace feayy {
 
 
       void updatePass(Pass&& pass) {
-          int passNumber = pass.number();
-
-          if (passNumber < 0)
-          {
-              throw new std::runtime_error("invalid pass number");
-          }
-
-          passes.push_back(pass);
-
-
-
+        if (pass.number() < 0) throw std::runtime_error("invalid pass number");
+        passes.push_back(std::move(pass));
       }
 
 
@@ -591,6 +585,7 @@ namespace feayy {
     }
 
     RuleRegExp& innerExpr() { return *regex; }
+    RuleRegExpRepeatType repetition() const { return repeatition; }
 
 
   protected:

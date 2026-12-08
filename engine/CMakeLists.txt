@@ -267,6 +267,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/FeaParser/feaast.cpp
   src/otlayout/FeaParser/just.cpp
   src/otlayout/FeaParser/fsm.cpp
+  src/otlayout/FeaParser/ComplexChainCompiler.cpp
   ${BISON_OtLayoutFeaParser_OUTPUTS}
   ${FLEX_OtLayoutFeaScanner_OUTPUTS}
   src/otlayout/qurantext/surahs.cpp
@@ -280,6 +281,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/Layout/LookupPatterns.cpp
   src/otlayout/Layout/OtLayout.cpp
   src/otlayout/Layout/Subtable.cpp
+  src/otlayout/Layout/ComplexChainSubtable.cpp
   src/otlayout/Layout/to_opentype.cpp
   src/otlayout/Layout/FSMDriver.cpp
   src/otlayout/Layout/just_features.cpp
@@ -357,6 +359,20 @@ if(NOT EMSCRIPTEN)
       add_dependencies(digitalkhatt_test_mark_anchor_resolution madina_font)
       add_test(NAME digitalkhatt.mark_anchor_resolution COMMAND digitalkhatt_test_mark_anchor_resolution
         "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
+      add_executable(digitalkhatt_test_jtst_width tests/otlayout/JtstWidthTest.cpp)
+      target_link_libraries(digitalkhatt_test_jtst_width PRIVATE digitalkhatt::otlayout)
+      target_compile_definitions(digitalkhatt_test_jtst_width PRIVATE
+        DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
+      add_dependencies(digitalkhatt_test_jtst_width madina_font)
+      add_test(NAME digitalkhatt.jtst_width COMMAND digitalkhatt_test_jtst_width
+        "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/jtst-width.fea")
+      add_executable(digitalkhatt_test_complex_chain tests/otlayout/ComplexChainTest.cpp)
+      target_link_libraries(digitalkhatt_test_complex_chain PRIVATE digitalkhatt::otlayout)
+      target_compile_definitions(digitalkhatt_test_complex_chain PRIVATE
+        DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
+      add_dependencies(digitalkhatt_test_complex_chain madina_font)
+      add_test(NAME digitalkhatt.complex_chain COMMAND digitalkhatt_test_complex_chain
+        "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain.fea")
       add_executable(digitalkhatt_test_lookup_patterns tests/otlayout/LookupPatternsTest.cpp)
       target_link_libraries(digitalkhatt_test_lookup_patterns PRIVATE digitalkhatt::otlayout)
       target_compile_definitions(digitalkhatt_test_lookup_patterns PRIVATE

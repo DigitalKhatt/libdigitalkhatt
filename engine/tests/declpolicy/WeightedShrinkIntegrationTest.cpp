@@ -28,7 +28,7 @@ class Provider : public FeatureJustificationLayout {
   int scaleBy() const override { return 0; }
   int topSpace() const override { return 0; }
   int interLineSpacing() const override { return 0; }
-  hb_font_t* createFont(double scale, bool fresh) override { return layout.createFont(scale, fresh); }
+  hb_font_t* createFont(double scale, bool fresh) override { return layout.createFont(scale, fresh, true); }
   std::string glyphName(hb_font_t*, hb_codepoint_t code) const override { return layout.glyphNamePerCode.at(code); }
   const CompiledJustificationCatalog* justificationCatalog() const override { return &*layout.compiledJustificationCatalog; }
   bool supportsGlyphParameters() const override { return true; }

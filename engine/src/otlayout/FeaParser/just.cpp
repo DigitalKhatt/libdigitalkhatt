@@ -9,6 +9,7 @@
 #include "GlyphVis.h"
 #include <iostream>
 #include "Subtable.h"
+#include "ComplexChainSubtable.h"
 #include <stack>
 
 using namespace std;
@@ -18,8 +19,10 @@ namespace feayy {
   std::shared_ptr<RuleRegExp>  RuleRegExp::makeRepetition(int min, int max) {
 
 
-    if (min < 0 || (max != -1 && min > max) || (min == 0 && max <= 0)) {
-      throw new std::runtime_error("bad repetition values");
+    if (min == 0 && max == -1)
+      return std::make_shared<RuleRegExpRepeat>(clone(), RuleRegExpRepeatType::STAR);
+    if (min < 0 || (max != -1 && min > max) || (min == 0 && max == 0)) {
+      throw std::runtime_error("bad repetition values");
     }
 
     PRuleRegExp ret;
@@ -94,51 +97,44 @@ namespace feayy {
 
   void LookupDefinitionVisitor::accept(TableDefinition& tableDefinition) {
 
-    bool insideLookup = this->lookup != nullptr;
-
-    Lookup* lookup = nullptr;
-
-    if (insideLookup) {
-      Lookup::Type type;
-
-      lookup = this->lookup;
-
-      if (lookup->type == Lookup::none) {
-        if (tableDefinition.name == "sub") {
-          lookup->type = Lookup::fsmgsub;
-        }
-        else if (tableDefinition.name == "pos") {
-          lookup->type = Lookup::fsmgpos;
-        }
-        else {
-          throw "non valid table name. an be only 'sub' or 'pos'";
-        }
-      }
-      else if (lookup->type != type) {
-        throw "Lookup cannot have more than one table";
-      }
-    }
-    else {
-      lookup = new Lookup(otlayout);
-      lookup->type = Lookup::fsmgsub;
-      lookup->name = tableDefinition.name;
-      otlayout->setDisabled(lookup);
+    if (tableDefinition.name == "complex" && lookup) {
+      if (lookup->type != Lookup::none && lookup->type != Lookup::complexChain)
+        throw std::runtime_error(lookup->name + ": cannot mix complex chaining with another lookup type");
+      lookup->type = Lookup::complexChain;
+      auto subtable = std::make_unique<ComplexChainSubtable>(lookup);
+      subtable->name = lookup->name;
+      tableDefinition.passes.front().compileComplexChain(*otlayout, *subtable);
+      refLookups->insert(subtable->lookupNames.begin(), subtable->lookupNames.end());
+      lookup->subtables.push_back(subtable.release());
+      return;
     }
 
+    std::unique_ptr<Lookup> standalone;
+    Lookup* target = lookup;
+    if (target) {
+      if (tableDefinition.name != "sub" && tableDefinition.name != "pos")
+        throw std::runtime_error("Expected table(sub) or table(pos) in " + target->name);
+      const auto type = tableDefinition.name == "sub" ? Lookup::Type(Lookup::fsmgsub)
+                                                      : Lookup::Type(Lookup::fsmgpos);
+      if (target->type != Lookup::none && target->type != type)
+        throw std::runtime_error("Cannot mix lookup types in " + target->name);
+      target->type = type;
+    } else {
+      standalone = std::make_unique<Lookup>(otlayout);
+      target = standalone.get();
+      target->type = Lookup::fsmgsub;
+      target->name = tableDefinition.name;
+      otlayout->setDisabled(target);
+    }
 
-
-
-
-    for (auto pass : tableDefinition.passes) {
-      FSMSubtable* fsm = new FSMSubtable(lookup);
+    for (auto& pass : tableDefinition.passes) {
+      auto fsm = std::make_unique<FSMSubtable>(target);
       fsm->name = tableDefinition.name + std::to_string(pass.number());
       fsm->dfa = pass.computeDFA(*otlayout);
-      lookup->subtables.push_back(fsm);
+      target->subtables.push_back(fsm.release());
     }
 
-    if (!insideLookup && !lookup->subtables.empty()) {
-      otlayout->addTable(lookup);
-    }
+    if (standalone && !target->subtables.empty()) otlayout->addTable(standalone.release());
   }
 
 

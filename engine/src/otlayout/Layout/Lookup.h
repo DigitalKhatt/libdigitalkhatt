@@ -34,6 +34,7 @@ public:
     extensiongsub = 7,
     reversesub = 8,
     fsmgsub = 20,
+    complexChain = 21,  // Private until the draft has an assigned GSUB type.
   };
 
   enum PosType {

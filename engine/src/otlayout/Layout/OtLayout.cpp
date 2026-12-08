@@ -992,7 +992,8 @@ digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup
   lookups.clear();
 
   for (auto lookup : this->lookups) {
-    if (!disabledLookups.contains(lookup->name) && (extended || (lookup->type != Lookup::fsmgsub))) {
+    if (!disabledLookups.contains(lookup->name) &&
+        (extended || (lookup->type != Lookup::fsmgsub && lookup->type != Lookup::complexChain))) {
       if (isgsub == lookup->isGsubLookup()) {
         std::uint16_t lookupIndex = lookups.size();
 
@@ -1242,7 +1243,7 @@ void OtLayout::generateSubstEquivGlyphs() {
 void OtLayout::generateSubstEquivGlyphsLegacy() {
   for (auto* lookup : lookups) {
     if (disabledLookups.contains(lookup->name) || !lookup->isGsubLookup() ||
-        lookup->type == Lookup::SubType::fsmgsub)
+        lookup->type == Lookup::fsmgsub || lookup->type == Lookup::complexChain)
       continue;
     for (auto* subtable : lookup->getSubtables(extended))
       subtable->generateSubstEquivGlyphs();
@@ -1493,6 +1494,10 @@ void OtLayout::addClass(std::string name, std::unordered_set<std::string> set, b
   automedina->classes[name] = std::move(set);
 }
 hb_font_t* OtLayout::createFont(double emScale, bool newFace) {
+  return createFont(emScale, newFace, false);
+}
+
+hb_font_t* OtLayout::createFont(double emScale, bool newFace, bool nativePositioning) {
   int upem = 1000;
 
   if (newFace || face == nullptr) {
@@ -1520,6 +1525,7 @@ hb_font_t* OtLayout::createFont(double emScale, bool newFace) {
   hb_font_funcs_destroy(ffunctions);*/
 
   hb_font_set_funcs(subfont, getFontFunctions(font, useNormAxisValues), this, 0);
+  subfont->use_native_positioning = nativePositioning;
   hb_font_set_instance_func(subfont, glyphInstanceCallback, this);
 
   // The subfont retains its parent. Release this function's creation reference
@@ -1620,10 +1626,6 @@ void OtLayout::applyJustFeature(hb_buffer_t* buffer, bool& needgpos, double& dif
 
     needgpos = true;
     justificationContext.clear();
-
-    /*
-    OT::JustificationContext justContext{ shapefont };
-    buffer->justContext = &justContext;*/
 
     hb_ot_layout_substitute_lookup(&c,
                                    shapefont->face->table.GSUB->table->get_lookup(lookup_index),
@@ -2084,9 +2086,6 @@ void OtLayout::jutifyLine_old(hb_font_t* shapefont, hb_buffer_t* text_buffer, in
   hb_buffer_t* buffer = hb_buffer_create();
   copyBuffer(buffer, text_buffer);
 
-  /*buffer->justifyLine = true;
-  buffer->lineWidth = lineWidth;*/
-
   hb_shape(shapefont, buffer, &color_fea, 1);
 
   if (applyJustification && lineWidth != 0) {
@@ -2140,9 +2139,6 @@ void OtLayout::jutifyLine_old(hb_font_t* shapefont, hb_buffer_t* text_buffer, in
 
       if (needgpos) {
         buffer->reverse();
-#ifndef HB_NO_JUSTIFICATION
-        buffer->justContext = nullptr;
-#endif
         gpos_features[7].value = schr1applied ? 1 : 0;
         ;
 
@@ -2158,15 +2154,6 @@ void OtLayout::jutifyLine_old(hb_font_t* shapefont, hb_buffer_t* text_buffer, in
 }
 
 void OtLayout::jutifyLine(hb_font_t* shapefont, hb_buffer_t* text_buffer, int lineWidth, bool tajweedColor) {
-#ifndef HB_NO_JUSTIFICATION
-  if (applyJustification && lineWidth != 0) {
-    hb_buffer_set_justify(text_buffer, lineWidth);
-    // text_buffer->justifyLine = true;
-    // text_buffer->lineWidth = lineWidth;
-  }
-
-  text_buffer->justContext = nullptr;
-#endif
   hb_feature_t features[2];
 
   features[0].tag = HB_TAG('s', 'h', 'r', '1');
@@ -2184,7 +2171,15 @@ void OtLayout::jutifyLine(hb_font_t* shapefont, hb_buffer_t* text_buffer, int li
   features[1].end = -1;
 
   JustificationInProgress = applyJustification;  // true;
-  hb_shape(shapefont, text_buffer, features, 2);
+#ifndef HB_NO_JUSTIFICATION
+  if (applyJustification && lineWidth > 0) {
+    float advance = 0, axisValue = 0;
+    hb_tag_t axis = HB_TAG_NONE;
+    hb_shape_justify(shapefont, text_buffer, features, 2, nullptr, lineWidth, lineWidth,
+                     &advance, &axis, &axisValue);
+  } else
+#endif
+    hb_shape(shapefont, text_buffer, features, 2);
   /*
   if (tajweedColor) {
     hb_feature_t color_fea{ HB_TAG('t', 'j', 'w', 'd'),0,0,(unsigned int)-1 };
@@ -2212,7 +2207,7 @@ std::vector<LineLayoutInfo> OtLayout::justifyPage(double emScale, int pageWidth,
 
   std::vector<LineLayoutInfo> page;
   hb_buffer_t* buffer = hb_buffer_create();
-  hb_font_t* shapefont = createFont(1, newFace);
+  hb_font_t* shapefont = createFont(1, newFace, !useNormAxisValues);
   int currentyPos = topSpace() << OtLayout::SCALEBY;
 
   hb_segment_properties_t props{};
@@ -2220,6 +2215,9 @@ std::vector<LineLayoutInfo> OtLayout::justifyPage(double emScale, int pageWidth,
   props.script = HB_SCRIPT_ARABIC;
   props.language = hb_language_from_string("ar", -1);
 
+  // The native page layout carries the last explicit measure through unmeasured
+  // headings and basmalas on the same page.
+  int pageMeasure = 0;
   for (const auto& line : lines) {
     const int nativeTarget = static_cast<int>(line.width / emScale);
     hb_buffer_clear_contents(buffer);
@@ -2227,12 +2225,10 @@ std::vector<LineLayoutInfo> OtLayout::justifyPage(double emScale, int pageWidth,
     hb_buffer_set_cluster_level(buffer, cluster_level);
     hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(line.text.data()),
         static_cast<int>(line.text.size()), 0, static_cast<int>(line.text.size()));
-#ifndef HB_NO_JUSTIFICATION
-    buffer->useCallback = !useNormAxisValues;
-#endif
-    if (justType == JustType::HarfBuzz || justType == JustType::None)
-      jutifyLine(shapefont, buffer, nativeTarget, tajweedColor);
-    else
+    if (justType == JustType::HarfBuzz || justType == JustType::None) {
+      if (nativeTarget) pageMeasure = nativeTarget;
+      jutifyLine(shapefont, buffer, pageMeasure, tajweedColor);
+    } else
       jutifyLine_old(shapefont, buffer, nativeTarget, 1, tajweedColor);
 
     unsigned count = 0;
@@ -2375,9 +2371,7 @@ OriginalPageList OtLayout::pageBreak(
   hb_buffer_set_language(buffer, hb_language_from_string("ar", strlen("ar")));
   hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
 
-  buffer->useCallback = !useNormAxisValues;
-
-  hb_font_t* font = this->createFont(emScale);
+  hb_font_t* font = this->createFont(emScale, true, !useNormAxisValues);
 
   hb_buffer_add_utf16(buffer,
                       reinterpret_cast<const std::uint16_t*>(text.data()),

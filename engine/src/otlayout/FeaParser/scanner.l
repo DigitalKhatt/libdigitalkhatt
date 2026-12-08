@@ -71,6 +71,7 @@ UTF8_FOUR (\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8
 "shrink"													{return(token::SHRINK);}
 "aftergsub"													{return(token::AFTERGSUB);}
 "justdfa"                                                   {return(token::JUSTDFA);}
+"complex"/[[:space:]]*"{"                                   {return(token::COMPLEX);}
 "linepolicy"                                                {return(token::LINEPOLICY);}
 "pagepolicy"                                                {return(token::PAGEPOLICY);}
 "facts"                                                     {return(token::FACTS);}

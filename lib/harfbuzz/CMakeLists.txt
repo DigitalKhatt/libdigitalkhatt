@@ -23,6 +23,7 @@ set(SRC_FILES
     harfbuzz/src/hb-ot-face.cc
     harfbuzz/src/hb-ot-font.cc
     harfbuzz/src/hb-ot-layout.cc
+    harfbuzz/src/hb-ot-layout-complex.cc
     harfbuzz/src/hb-ot-map.cc
     harfbuzz/src/hb-ot-shaper-arabic.cc
     harfbuzz/src/hb-ot-shaper-default.cc
@@ -39,6 +40,7 @@ set(SRC_FILES
     harfbuzz/src/hb-ot-shaper-vowel-constraints.cc
     harfbuzz/src/hb-ot-shape-fallback.cc
     harfbuzz/src/hb-ot-shape-normalize.cc
+    harfbuzz/src/hb-ot-shape-justify.cc
     harfbuzz/src/hb-ot-shape.cc
     harfbuzz/src/hb-ot-tag.cc
     harfbuzz/src/hb-ot-var.cc
