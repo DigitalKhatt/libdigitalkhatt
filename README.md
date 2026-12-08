@@ -40,3 +40,7 @@ Supply font side modules built with the same Emscripten toolchain. To link a kno
 This project is sponsored by [@tarteelAI](https://github.com/TarteelAI).
 
 [![TarteelAI](https://assets-global.website-files.com/6167e862f6dfba5084eb5554/61680717c50ec79defcdb062_logo-group.svg "TarteelAI")](https://www.tarteel.ai/)
+
+## Line justification
+
+DigitalKhatt adjusts letterforms and spacing to fit each line to its target width. [Line justification](engine/docs/justification/README.md)
