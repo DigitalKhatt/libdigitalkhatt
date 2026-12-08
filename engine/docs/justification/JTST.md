@@ -11,7 +11,8 @@ across the line, then the fitter distributes the required adjustment among them.
 
 In a DigitalKhatt feature file, `table(just)` lists lookups by name. Write
 `stretch` first and `shrink` second. Either may be empty. The optional
-`aftergsub` list names GSUB lookups for final processing.
+`aftergsub` list names GSUB lookups for final processing. This example uses
+lookups from the Madina font.
 
 ```fea
 table(just) {
@@ -32,14 +33,14 @@ table(just) {
 ```
 
 A bare `lookup` forms one step. A `step` block groups one or more lookups from
-the same table at one priority. In this Madina example, the ligature and kashida
-lookups contribute candidates to one width allocation. If a gap remains,
+the same table at one priority. Here, the ligature and kashida lookups
+contribute candidates to one width allocation. If a gap remains,
 the following `lookup expa.kashida;` runs again on the updated glyphs.
 [Feature grammar](../../src/otlayout/FeaParser/parser.y#L1567)
 
 ### How a GSUB step gathers candidates
 
-This rule from Madina’s `expa.kashida` uses a regular expression over shaped
+This rule from `expa.kashida` uses a regular expression over shaped
 glyphs to select a medial–final join. The compiler encodes the `complex`
 block in GSUB using the proposed complex contextual chaining format. JTST
 holds the enclosing lookup’s index.
@@ -84,7 +85,7 @@ a neighbour’s advance.
 - If a gap remains, the fitter checks every **recorded candidate** in order,
   even if an early one fills the gap. It accepts each glyph or linked sequence
   whose required change fits, then applies the same fraction of each accepted
-  candidate’s optional stretch or shrink. At half stretch, the Madina rule
+  candidate’s optional stretch or shrink. At half stretch, the rule above
   adds 0.5 on the medial glyph’s left and 0.25 on the final glyph’s right.
   [TUGboat, Algorithm 2](https://www.tug.org/TUGboat/tb42-3/tb132anane-variable.pdf#page=6)
 
@@ -95,8 +96,8 @@ by the GPOS steps reached so far. Each listed occurrence runs once per pass.
 Fitting stops when a completed step reaches or crosses the target, or when
 the steps run out. A fractional adjustment can finish within one advance
 unit of the target. If the last executed step was GSUB, the shaper runs
-`aftergsub` in order before final positioning. Madina uses it to adapt marks
-to changed letterforms.
+`aftergsub` in order before final positioning. The Madina font uses it to
+adapt marks to changed letterforms.
 
 DigitalKhatt’s feature-based justifier tries character variants one word at
 a time, reshaping each word in context and measuring the change in line width.
