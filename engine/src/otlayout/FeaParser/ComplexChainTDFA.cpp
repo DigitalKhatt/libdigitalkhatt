@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "ComplexChainTDFA.h"
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 namespace feayy::complex_chain {
@@ -36,6 +37,9 @@ template <typename T> struct Pool {
       values.push_back(&it->first);
     }
     return it->second;
+  }
+  void appendTo(std::vector<T>& out) const {
+    for (const T* value : values) out.push_back(*value);
   }
 };
 using PositionId = std::pair<unsigned, int>; // Negative positions consume padding before a shorter backtrack.
@@ -201,8 +205,86 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
     }
     machine.nodes.push_back(std::move(node));
   }
-  for (const auto* f : finals.values) machine.finals.push_back(*f);
-  for (const auto* p : programs.values) machine.programs.push_back(*p);
+  finals.appendTo(machine.finals);
+  programs.appendTo(machine.programs);
   return machine;
+}
+
+// Each edge writes every scalar slot of its destination once. Two such slots
+// may share storage if every incoming program sets or copies the same value
+// into both. Deciding this after determinization keeps the same states even
+// when two positions coincide on only some paths.
+void coalescePositions(Machine& machine) {
+  if (machine.positions < 2) return;
+  std::vector<std::set<unsigned>> incoming(machine.nodes.size());
+  for (const auto& node : machine.nodes)
+    for (const auto& edge : node.edges) incoming[edge.node].insert(edge.program);
+
+  struct Slot { unsigned index; bool representative; };
+  std::vector<std::vector<Slot>> slots(machine.nodes.size());
+  Machine compact;
+  bool shared = false;
+  for (size_t i = 0; i < incoming.size(); ++i) {
+    using Source = std::pair<Machine::Opcode, unsigned>;
+    std::vector<std::vector<Source>> sources;
+    for (unsigned program : incoming[i]) {
+      for (const auto& op : machine.programs[program]) {
+        if (op.opcode > Machine::ClearPosition) continue;
+        if (op.target >= sources.size()) sources.resize(op.target + 1);
+        sources[op.target].emplace_back(op.opcode, op.operand);
+      }
+    }
+    std::map<std::vector<Source>, unsigned> ids;
+    for (auto& source : sources) {
+      auto [it, first] = ids.try_emplace(std::move(source), ids.size());
+      slots[i].push_back({it->second, first});
+    }
+    shared |= ids.size() < sources.size();
+    compact.positions = std::max(compact.positions, unsigned(ids.size()));
+  }
+  if (!shared) return;
+
+  compact.nodes = machine.nodes;
+  compact.finals.emplace_back(); // Final zero means non-accepting, even for a rule with no calls.
+  Pool<Machine::Final> finals;
+  Pool<Machine::Program> programs;
+  programs.intern({});
+  for (size_t i = 0; i < compact.nodes.size(); ++i) {
+    auto& node = compact.nodes[i];
+    if (node.final) {
+      auto final = machine.finals[node.final];
+      for (auto& call : final.calls) call.position = slots[i][call.position].index;
+      node.final = 1 + finals.intern(std::move(final));
+      if (node.final >= UINT16_MAX) return;
+    }
+    for (auto& edge : node.edges) {
+      Machine::Program program;
+      for (auto op : machine.programs[edge.program]) {
+        if (op.opcode <= Machine::ClearPosition) {
+          const auto slot = slots[edge.node][op.target];
+          if (!slot.representative) continue;
+          op.target = slot.index;
+          if (op.opcode == Machine::CopyPosition) op.operand = slots[i][op.operand].index;
+        }
+        program.push_back(op);
+      }
+      if (programs.values.size() == UINT16_MAX && !programs.ids.contains(program)) return;
+      edge.program = programs.intern(std::move(program));
+    }
+  }
+  finals.appendTo(compact.finals);
+  programs.appendTo(compact.programs);
+  // Remapping a program or final shared by two states can create two versions.
+  // Only these two directories and their payloads can change serialized size.
+  auto bytes = [](const Machine& m) {
+    uint64_t n = 0;
+    for (const auto& p : m.programs) n += 6ull * (1 + p.size());
+    for (const auto& f : m.finals) n += 8 + 4ull * f.calls.size();
+    return n;
+  };
+  if (bytes(compact) > bytes(machine)) return;
+  compact.histories = machine.histories;
+  compact.entry = std::move(machine.entry);
+  machine = std::move(compact);
 }
 } // namespace feayy::complex_chain

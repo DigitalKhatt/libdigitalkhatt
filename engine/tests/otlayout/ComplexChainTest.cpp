@@ -166,6 +166,9 @@ void checkRegisterCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& ob
                                " (expected " + std::to_string(calls.size()) + ", got " + std::to_string(observed.size()) + ")");
     }
   };
+  // The two paths enter the same state before H with different target assignments.
+  expect("rshr", {w,b,h}, {{first,1},{second,1}});
+  expect("rshr", {b,m,h}, {{first,0},{second,1}});
   expect("rord", {i,b,"fatha",b,f}, {{first,1},{second,1},{first,3},{second,3}});
   expect("rord", {i,b,b}, {});
   expect("rord[0:3]", {i,b,b,f}, {});
@@ -649,6 +652,8 @@ int main(int argc, char** argv) {
     }
     if (!draft) {
       checkRegisterCalls(layout, font.get(), observed);
+      if (complexTable("ordered.calls").registers.positions != 1)
+        throw std::runtime_error("Two lookup calls and a caret on the same glyph need one position");
       if (complexTable("observe.carets").registers.histories || complexTable("observe.progress").registers.histories)
         throw std::runtime_error("A loop without a repeated nested lookup needs only scalar positions");
       checkRewindFailure(layout, font.get(), observed);

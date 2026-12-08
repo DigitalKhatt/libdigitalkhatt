@@ -76,6 +76,16 @@ lookup observe.second {
   sub callback meem.fina expfactors 0 0 0 0;
 } observe.second;
 
+feature rshr {
+  lookup sometimes.same.position {
+    feature rshr;
+    complex {
+      (waw.isol behshape.medi lookup observe.first lookup observe.second |
+       behshape.medi lookup observe.first meem.medi lookup observe.second) heh.isol;
+    };
+  } sometimes.same.position;
+} rshr;
+
 feature rord {
   lookup observe.histories {
     feature rord;

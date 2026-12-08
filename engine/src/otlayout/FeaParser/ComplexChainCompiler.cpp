@@ -244,6 +244,7 @@ void Pass::compileComplexChain(OtLayout& layout, ComplexChainSubtable& table,
       compileDraft(machine, tagged, source.alphabet.size, options, table);
     } else {
       table.SubstFormat = 2;
+      if (options.coalesceRegisters) coalescePositions(machine);
       if (auto* metrics = options.metrics) {
         metrics->rules = tagged.size();
         metrics->peakLive = machine.positions + machine.histories;
