@@ -1,0 +1,14 @@
+lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
+lookup markalef { sub alef.isol by heh.medi; } markalef;
+feature ctxt {
+  lookup unsafe.resume {
+    feature ctxt;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
+      # markalef has no substitution for B. The implicit resume leaves B
+      # in backup before M ... F, even when the input had no initial I.
+      alef.isol behshape.medi lookup markalef;
+    };
+  } unsafe.resume;
+} ctxt;

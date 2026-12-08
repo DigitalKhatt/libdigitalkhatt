@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Subtable.h"
+#include "ComplexChainRegisters.h"
 #include <compare>
 #include <cstdint>
 #include <map>
@@ -33,14 +34,15 @@ struct ChainNode {
 };
 }  // namespace digitalkhatt::opentype
 
-// The OpenType draft and HarfBuzz call this format ComplexChainLookup1.
+// The draft format and the register extension share the private GSUB lookup type.
 struct ComplexChainSubtable : Subtable {
   using Subtable::Subtable;
 
-  static constexpr uint16_t SubstFormat = 1;
+  uint16_t SubstFormat = 2;
+  digitalkhatt::opentype::RegisterMachine registers;
   std::map<uint16_t, uint16_t> ClassDef;
   unsigned minBackup = 0;
-  static constexpr uint8_t maxLoop = 8;
+  unsigned maxLoop = 8;
   static constexpr uint8_t reserved = 0;
   std::vector<unsigned> backupNode;  // Indexed by backup length minus minBackup.
   std::vector<digitalkhatt::opentype::ChainNode> ChainNode;

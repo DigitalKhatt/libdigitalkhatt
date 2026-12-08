@@ -1,0 +1,22 @@
+@winning.medials = [behshape.medi meem.medi];
+lookup winning.earlier {
+  sub behshape.medi by heh.init;
+  sub heh.init by heh.medi;
+} winning.earlier;
+lookup winning.group {
+  sub behshape.medi by behshape.medi.expa;
+  sub behshape.medi.expa by heh.medi;
+} winning.group;
+
+feature wrep {
+  lookup winning.restart {
+    feature wrep;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init @winning.medials* behshape.medi lookup winning.earlier
+        @winning.medials* meem.medi @winning.medials* meem.fina ^;
+      ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi lookup winning.group meem.medi* heh.isol;
+    };
+  } winning.restart;
+} wrep;

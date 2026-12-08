@@ -234,6 +234,8 @@ class OtLayout {
   static int SPACEWIDTH;
   static int MAXSPACEWIDTH;
 
+  // Select the original complex draft when compiling feature sources for this layout.
+  bool useComplexChainFormat1 = false;
   std::string import;
 
   std::vector<Lookup*> gsublookups;

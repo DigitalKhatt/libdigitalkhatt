@@ -103,7 +103,7 @@ namespace feayy {
       lookup->type = Lookup::complexChain;
       auto subtable = std::make_unique<ComplexChainSubtable>(lookup);
       subtable->name = lookup->name;
-      tableDefinition.passes.front().compileComplexChain(*otlayout, *subtable);
+      tableDefinition.complexPass().compileComplexChain(*otlayout, *subtable);
       refLookups->insert(subtable->lookupNames.begin(), subtable->lookupNames.end());
       lookup->subtables.push_back(subtable.release());
       return;

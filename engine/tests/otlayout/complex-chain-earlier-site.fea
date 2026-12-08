@@ -1,10 +1,37 @@
-lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
+lookup earlier.mark { sub behshape.medi by behshape.medi.expa; } earlier.mark;
 feature ctxt {
   lookup earlier.site {
     feature ctxt;
     complex {
-      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup earlier.mark
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
     };
   } earlier.site;
 } ctxt;
+
+@interior = [behshape.medi meem.medi heh.medi];
+feature regn {
+  lookup earlier.neutral {
+    feature regn;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init @interior* behshape.medi lookup earlier.mark
+        @interior* meem.medi @interior* meem.fina ^;
+    };
+  } earlier.neutral;
+} regn;
+
+# The higher-priority rule changes both adjacent behs. The fallback rule can
+# select a beh before a later, unconfirmed candidate. Both accept on meem.fina.
+feature regp {
+  lookup competing.replays {
+    feature regp;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init @interior* behshape.medi lookup earlier.mark
+        behshape.medi lookup earlier.mark @interior* meem.fina ^;
+      behshape.init @interior* behshape.medi lookup earlier.mark
+        @interior* meem.medi @interior* meem.fina ^;
+    };
+  } competing.replays;
+} regp;

@@ -35,6 +35,61 @@ ByteBuffer writeClassDef(const std::map<uint16_t, uint16_t>& classes) {
   }
   return bytes;
 }
+// Offsets in the header are relative to the subtable. Each slice indexes a
+// flat array, so the subsetter can preserve programs while renumbering lookups.
+ByteBuffer writeRegisters(const ComplexChainSubtable& table, const std::vector<uint16_t>& lookups) {
+  using Machine = digitalkhatt::opentype::RegisterMachine;
+  const auto& m = table.registers;
+  ByteBuffer out;
+  auto word = [&](size_t x) {
+    if (x > UINT16_MAX) throw std::runtime_error(table.name + ": register field exceeds uint16");
+    out.writeU16(uint16_t(x));
+  };
+  auto wide = [&](size_t x) {
+    if (x > UINT32_MAX) throw std::runtime_error(table.name + ": register table exceeds Offset32");
+    return uint32_t(x);
+  };
+  word(2); word(m.positions); word(m.histories); word(m.entry.size() - 1);
+  for (unsigned i = 0; i < 8; ++i) out.writeU32(0);
+  for (unsigned node : m.entry) word(node);
+  auto section = [&](unsigned id) { out.patchU32(8 + 4 * id, wide(out.size())); };
+  section(0);
+  out.append(writeClassDef(table.ClassDef));
+  section(1);
+  word(lookups.size());
+  for (auto l : lookups) word(l);
+  section(2);
+  word(m.nodes.size());
+  size_t count = 0;
+  for (const auto& n : m.nodes) {
+    word(n.final); out.writeU32(wide(count)); word(n.edges.size());
+    count += n.edges.size();
+  }
+  section(3);
+  out.writeU32(wide(count));
+  for (const auto& n : m.nodes) for (const auto& e : n.edges) {
+    word(e.classIndex); word(e.node); word(e.program);
+  }
+  section(4);
+  word(m.programs.size());
+  count = 0;
+  for (const auto& p : m.programs) { out.writeU32(wide(count)); word(p.size()); count += p.size(); }
+  section(5);
+  out.writeU32(wide(count));
+  for (const auto& p : m.programs) for (const auto& op : p) {
+    word(op.opcode); word(op.target); word(op.operand);
+  }
+  section(6);
+  word(m.finals.size());
+  count = 0;
+  for (const auto& f : m.finals) {
+    word(f.history); out.writeU32(wide(count)); word(f.calls.size()); count += f.calls.size();
+  }
+  section(7);
+  out.writeU32(wide(count));
+  for (const auto& f : m.finals) for (const Machine::Call& a : f.calls) { word(a.lookup); word(a.position); }
+  return out;
+}
 }  // namespace
 
 digitalkhatt::ByteBuffer ComplexChainSubtable::getOpenTypeTable(bool) {
@@ -54,6 +109,7 @@ digitalkhatt::ByteBuffer ComplexChainSubtable::getOpenTypeTable(bool) {
     lookupIndices.push_back(it->second);
   }
 
+  if (SubstFormat == 2) return writeRegisters(*this, lookupIndices);
   ByteBuffer bytes;
   const auto numNodes = checked16(ChainNode.size(), "numNodes");
   const auto classDefOffset = checked16(10 + 2 * backupNode.size() + 4 * numNodes, "ClassDef offset");

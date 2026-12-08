@@ -128,6 +128,30 @@ bool canAcceptTwice(const Graph& graph) {
   });
 }
 
+// Remember only whether the glyph after the winning capture is a legal
+// replay entry. The predecessor order is the same as register determinization.
+bool winningSiteFollowedBy(const Graph& graph, int site, const ClassSet& followers) {
+  enum Status { Inactive, Other, AtSite, Followed };
+  std::vector<Status> start(graph.end() + 1, Inactive);
+  for (int p : graph.entry) start[p] = Other;
+  const auto classes = alphabet(graph);
+  return !search(std::move(start), [&](const std::vector<Status>& state, auto add) {
+    for (unsigned cls : classes) {
+      std::vector<Status> next(state.size(), Inactive);
+      for (int p = 0; p < graph.end(); ++p) {
+        if (state[p] == Inactive || !graph.positions[p].classes.contains(cls)) continue;
+        Status value = state[p];
+        if (p == site) value = AtSite;
+        else if (value == AtSite) value = followers.contains(cls) ? Followed : Other;
+        for (int q : graph.positions[p].next) if (next[q] == Inactive) next[q] = value;
+      }
+      if (next.back() != Inactive && next.back() != Followed) return true;
+      if (std::any_of(next.begin(), next.end(), [](Status s) { return s != Inactive; })) add(std::move(next));
+    }
+    return false;
+  });
+}
+
 bool sameLanguage(const Graph& lhs, const Graph& rhs) {
   ClassSet classes = alphabet(lhs);
   classes.merge(alphabet(rhs));
@@ -168,7 +192,7 @@ Frontier step(const std::vector<Pattern>& patterns, const Frontier& active, unsi
     else if (p < graph.end() && graph.positions[p].classes.contains(classIndex)) {
       const auto& pos = graph.positions[p];
       for (int q : pos.next) next.emplace_back(i, q);
-      if (p == patterns[i].latestSite) {
+      if (pos.writesCapture) {
         if (sites) sites->push_back(i);
       } else if (outputs) outputs->insert(outputs->end(), pos.outputs.begin(), pos.outputs.end());
     }
@@ -222,6 +246,7 @@ constexpr unsigned SlotBase = 0x10000;
 // get chain IDs in the font.
 struct RestartPlanner {
   const std::vector<Pattern>& patterns;
+  const ClassSet& guardedAnchors;
   unsigned nextChain, maxBackup = 0;
   std::vector<bool> watch, endOnly;
   Frontier unbacked;
@@ -229,8 +254,8 @@ struct RestartPlanner {
   bool needed = false;
   std::map<std::pair<unsigned, unsigned>, unsigned> extraChains;
 
-  RestartPlanner(const std::vector<Pattern>& patterns, unsigned nextChain)
-    : patterns(patterns), nextChain(nextChain) {
+  RestartPlanner(const std::vector<Pattern>& patterns, unsigned nextChain, const ClassSet& guardedAnchors)
+    : patterns(patterns), guardedAnchors(guardedAnchors), nextChain(nextChain) {
     for (unsigned i = 0; i < patterns.size(); ++i) {
       const auto& pattern = patterns[i];
       for (int p : pattern.graph.entry) {
@@ -241,9 +266,10 @@ struct RestartPlanner {
       bool hasCall = std::any_of(pattern.finalActions.begin(), pattern.finalActions.end(),
                                  [](ChainAction a) { return a.lookup != ChainAction::Restart; });
       watch.push_back(hasCall && canAcceptTwice(pattern.graph));
-      endOnly.push_back(std::none_of(pattern.graph.positions.begin(), pattern.graph.positions.end(),
+      endOnly.push_back(pattern.captureActions.empty() &&
+                        std::none_of(pattern.graph.positions.begin(), pattern.graph.positions.end(),
                                      [](const Position& p) { return !p.outputs.empty(); }));
-      needed |= watch.back() || pattern.latestSite >= 0;
+      needed |= watch.back() || !pattern.captureActions.empty();
     }
   }
 
@@ -252,11 +278,14 @@ struct RestartPlanner {
     return nextChain++;
   }
 
+  // A draft chain accumulates lookup calls. Queue them on the first write.
+  // A second write to the winning capture requires a fresh attempt that
+  // selects the same glyph and queues those calls exactly once.
   void record(SiteCounts& counts, const Hits& hits, std::vector<ChainAction>* outputs = nullptr) const {
     for (unsigned i : hits) {
       unsigned& count = counts[i];
       if (!count && outputs) {
-        const auto& calls = patterns[i].graph.positions[patterns[i].latestSite].outputs;
+        const auto& calls = patterns[i].captureActions;
         outputs->insert(outputs->end(), calls.begin(), calls.end());
       }
       count = std::min(2u, count + 1);
@@ -264,7 +293,7 @@ struct RestartPlanner {
   }
 
   bool needsLatestReplay(int win, const SiteCounts& counts) const {
-    return win >= 0 && patterns[win].latestSite >= 0 && counts.contains(win) && counts.at(win) > 1;
+    return win >= 0 && counts.contains(win) && counts.at(win) > 1;
   }
 
   // Continuously match the bounded backtracks. This gives the real entry
@@ -276,7 +305,7 @@ struct RestartPlanner {
       if (cursor.position == pattern.graph.end()) return;
       const auto& pos = pattern.graph.positions[cursor.position];
       if (!pos.classes.contains(classIndex)) return;
-      cursor.crossedSite |= cursor.position == pattern.latestSite;
+      cursor.crossedSite |= pos.writesCapture;
       --cursor.remaining;
       for (int dest : pos.next) {
         if (cursor.remaining) {
@@ -322,7 +351,7 @@ struct RestartPlanner {
       // recoverable from the endpoint or the very same last target.
       if ((repeated || latest) && fresh.active == next.active &&
           std::all_of(next.active.begin(), next.active.end(), [&](Cursor c) {
-            return endOnly[c.first] || (patterns[c.first].latestSite >= 0 && !fresh.different.contains(c.first));
+            return endOnly[c.first] || (!patterns[c.first].captureActions.empty() && !fresh.different.contains(c.first));
           })) return SlotBase + point.slot;
 
       // A run used for replay must reach the common endpoint before it can
@@ -349,7 +378,8 @@ struct RestartPlanner {
       next.backupLeft = state.backupLeft - 1;
       return 0;
     }
-    if (!fresh.active.empty() && distinct.insert(fresh).second) {
+    // A guarded anchor reserves the following boundary for its winning register.
+    if (!fresh.active.empty() && !guardedAnchors.contains(classIndex) && distinct.insert(fresh).second) {
       unsigned slot = 0;
       for (const auto& point : next.restarts) {
         if (point.slot != slot) break;
@@ -365,8 +395,9 @@ struct RestartPlanner {
 };
 }  // namespace
 
-void determinize(const std::vector<Pattern>& patterns, unsigned classes, unsigned nextChain, ComplexChainSubtable& table) {
-  RestartPlanner planner(patterns, nextChain);
+void determinize(const std::vector<Pattern>& patterns, unsigned classes, unsigned nextChain,
+                 const ClassSet& guardedAnchors, ComplexChainSubtable& table) {
+  RestartPlanner planner(patterns, nextChain, guardedAnchors);
   std::map<State, unsigned> ids;
   std::vector<const State*> work;
   auto intern = [&](State state) {

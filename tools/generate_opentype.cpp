@@ -40,6 +40,7 @@ void usage(const char* program) {
          "  --glyphs PATH           Override glyph source file (default: project manifest)\n"
          "  --profile PROFILE       justification or portable (default: project setting)\n"
          "  --extended              Generate the extended online-shaper font\n"
+         "  --complex-format 1|2    Complex GSUB subtable format (default: 2)\n"
          "  --no-variable           Disable OpenType variable axes\n"
          "  --disable-lookup NAME   Disable a lookup; may be repeated\n"
          "  -h, --help              Show this help\n";
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
     std::string featuresFile{"features.fea"};
     std::vector<std::string> disabledLookups;
     FontProfile profile = FontProfile::ProjectDefault;
+    bool draftComplex = false;
     bool extended = false;
     bool variable = true;
 
@@ -88,6 +90,10 @@ int main(int argc, char** argv) {
           throw std::runtime_error("Unknown profile '" + selected + "' (expected justification or portable)");
       } else if (argument == "--disable-lookup") {
         disabledLookups.push_back(value(argument));
+      } else if (argument == "--complex-format") {
+        const auto format = value(argument);
+        if (format != "1" && format != "2") throw std::runtime_error("Expected --complex-format 1 or 2");
+        draftComplex = format == "1";
       } else if (argument == "--extended") {
         extended = true;
       } else if (argument == "--no-variable") {
@@ -130,6 +136,7 @@ int main(int argc, char** argv) {
     std::cout << "Registered " << sources.registerWith(font) << " glyph sources\n";
 
     OtLayout layout(&font, extended, extended ? true : variable);
+    layout.useComplexChainFormat1 = draftComplex;
     for (const auto& lookup : disabledLookups)
       layout.setLookupDisabled(lookup, true);
     layout.toOpenType->isCff2 = true;

@@ -1,0 +1,12 @@
+lookup caret.make.mark { sub meem.fina by fatha; } caret.make.mark;
+lookup caret.mark.heh { sub heh.isol by heh.init; } caret.mark.heh;
+feature rcur {
+  lookup early.caret {
+    feature rcur;
+    lookupflag IgnoreMarks;
+    complex {
+      alef.isol ^ behshape.medi heh.isol* meem.fina lookup caret.make.mark;
+      heh.isol lookup caret.mark.heh;
+    };
+  } early.caret;
+} rcur;

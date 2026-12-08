@@ -269,6 +269,10 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/FeaParser/fsm.cpp
   src/otlayout/FeaParser/ComplexChainCompiler.cpp
   src/otlayout/FeaParser/ComplexChainGraph.cpp
+  src/otlayout/FeaParser/ComplexChainReplay.cpp
+  src/otlayout/FeaParser/ComplexChainRegisters.cpp
+  src/otlayout/FeaParser/ComplexChainDraft.cpp
+  src/otlayout/FeaParser/ComplexChainTDFA.cpp
   ${BISON_OtLayoutFeaParser_OUTPUTS}
   ${FLEX_OtLayoutFeaScanner_OUTPUTS}
   src/otlayout/qurantext/surahs.cpp
@@ -373,7 +377,16 @@ if(NOT EMSCRIPTEN)
         DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
       add_dependencies(digitalkhatt_test_complex_chain madina_font)
       add_test(NAME digitalkhatt.complex_chain COMMAND digitalkhatt_test_complex_chain
-        "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain.fea")
+        "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain-registers.fea")
+      foreach(mode eager lookahead selective)
+        add_test(NAME digitalkhatt.complex_chain.${mode} COMMAND digitalkhatt_test_complex_chain
+          "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain.fea" ${mode})
+      endforeach()
+      add_executable(digitalkhatt_bench_complex_chain EXCLUDE_FROM_ALL tests/otlayout/ComplexChainBenchmark.cpp)
+      target_link_libraries(digitalkhatt_bench_complex_chain PRIVATE digitalkhatt::otlayout)
+      target_compile_definitions(digitalkhatt_bench_complex_chain PRIVATE
+        DIGITALKHATT_METAFONT_RESOURCES="${DIGITALKHATT_ENGINE_RESOURCES}/metafont")
+      add_dependencies(digitalkhatt_bench_complex_chain madina_font)
       add_executable(digitalkhatt_test_lookup_patterns tests/otlayout/LookupPatternsTest.cpp)
       target_link_libraries(digitalkhatt_test_lookup_patterns PRIVATE digitalkhatt::otlayout)
       target_compile_definitions(digitalkhatt_test_lookup_patterns PRIVATE

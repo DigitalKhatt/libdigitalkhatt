@@ -1,0 +1,134 @@
+include(complex-chain.fea);
+
+lookup register.second { sub behshape.medi by heh.init; } register.second;
+
+feature rlog {
+  lookup repeated.choices {
+    feature rlog;
+    complex {
+      (behshape.medi lookup markbeh meem.medi* waw.isol |
+       behshape.medi lookup register.second meem.medi* alef.isol)+
+      heh.isol* meem.fina ^;
+    };
+  } repeated.choices;
+} rlog;
+
+# An ordinary resume leaves a B at the same boundary as the old backed replay.
+feature ramb {
+  lookup ambiguous.resume {
+    feature ramb;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
+      alef.isol behshape.medi lookup change;
+    };
+  } ambiguous.resume;
+} ramb;
+
+feature rfst {
+  lookup no.replay {
+    feature rfst;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina;
+    };
+  } no.replay;
+} rfst;
+
+feature rsnp {
+  lookup last.acceptance {
+    feature rsnp;
+    complex {
+      (behshape.medi lookup markbeh meem.medi* waw.isol |
+       behshape.medi lookup register.second meem.medi* alef.isol)+ ^;
+    };
+  } last.acceptance;
+} rsnp;
+
+feature rdst {
+  lookup distant.sites {
+    feature rdst;
+    complex {
+      behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
+        meem.medi+ behshape.medi lookup register.second meem.medi* meem.fina ^;
+    };
+  } distant.sites;
+} rdst;
+
+feature rbak {
+  lookup wide.backup {
+    feature rbak;
+    complex { alef.isol{256} $ heh.isol lookup change ^; };
+  } wide.backup;
+} rbak;
+
+include(complex-chain-caret-before-call.fea);
+
+# The test font records these callbacks without replacing a glyph.
+lookup observe.first {
+  sub callback behshape.medi expfactors 0 0 0 0;
+} observe.first;
+lookup observe.second {
+  sub callback behshape.medi expfactors 0 0 0 0;
+  sub callback waw.isol expfactors 0 0 0 0;
+  sub callback meem.medi expfactors 0 0 0 0;
+  sub callback heh.isol expfactors 0 0 0 0;
+  sub callback meem.fina expfactors 0 0 0 0;
+} observe.second;
+
+feature rord {
+  lookup observe.histories {
+    feature rord;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init (behshape.medi lookup observe.first lookup observe.second)+ meem.fina ^;
+      behshape.init (behshape.medi lookup observe.first lookup observe.second waw.isol |
+                     behshape.medi lookup observe.second alef.isol)+ ^;
+      behshape.init behshape.medi waw.isol meem.fina lookup observe.second ^;
+      behshape.init (behshape.medi lookup observe.first ^)+ meem.medi lookup observe.second meem.fina;
+      meem.medi lookup observe.second;
+    };
+  } observe.histories;
+} rord;
+
+feature rprg {
+  lookup observe.progress {
+    feature rprg;
+    complex {
+      alef.isol behshape.medi lookup observe.first meem.medi heh.isol* meem.fina;
+      heh.isol lookup observe.second;
+    };
+  } observe.progress;
+} rprg;
+
+feature rcrt {
+  lookup observe.carets {
+    feature rcrt;
+    complex {
+      behshape.init (behshape.medi ^ | waw.isol)+ meem.medi lookup observe.second heh.isol* meem.fina;
+      behshape.medi lookup observe.first;
+      waw.isol lookup observe.second;
+      meem.medi lookup observe.second;
+    };
+  } observe.carets;
+} rcrt;
+
+feature rbwd {
+  lookup changing.rewind {
+    feature rbwd;
+    complex {
+      alef.isol ^ meem.medi $ behshape.medi lookup observe.first lookup markbeh;
+      meem.medi lookup observe.second;
+    };
+  } changing.rewind;
+} rbwd;
+
+feature rlop {
+  lookup unchanged.rewind {
+    feature rlop;
+    complex {
+      alef.isol ^ meem.medi $ behshape.medi;
+      heh.isol lookup observe.second;
+    };
+  } unchanged.rewind;
+} rlop;

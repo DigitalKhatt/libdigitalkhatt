@@ -1,0 +1,13 @@
+lookup unframed.mark {
+  sub behshape.medi by behshape.medi.expa;
+  sub behshape.medi.expa by heh.medi;
+} unframed.mark;
+feature ufrm {
+  lookup unframed {
+    feature ufrm;
+    complex {
+      [behshape.medi meem.medi]* behshape.medi lookup unframed.mark
+        [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
+    };
+  } unframed;
+} ufrm;

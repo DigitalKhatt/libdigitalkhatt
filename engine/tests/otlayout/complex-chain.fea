@@ -8,6 +8,7 @@ lookup markbeh {
 } markbeh;
 lookup make.mark { sub heh.isol by fatha; } make.mark;
 lookup change.waw { sub waw.isol by heh.init; } change.waw;
+lookup marktail { sub meem.medi by heh.medi; } marktail;
 
 feature bkcm {
   lookup optional.backup {
@@ -153,6 +154,31 @@ feature ntal {
   } nested.tail;
 } ntal;
 
+feature nwin {
+  lookup tail.window {
+    feature nwin;
+    lookupflag IgnoreMarks;
+    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+              behshape.medi lookup markbeh meem.medi lookup marktail meem.medi* heh.isol; };
+  } tail.window;
+} nwin;
+
+feature nres {
+  lookup tail.priority {
+    feature nres;
+    lookupflag IgnoreMarks;
+    complex {
+      alef.isol behshape.medi meem.fina meem.fina behshape.medi meem.fina meem.fina
+        behshape.medi meem.medi* heh.isol lookup change;
+      ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi lookup markbeh meem.medi* heh.isol;
+      ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi meem.medi* heh.isol waw.isol lookup change.waw;
+      meem.medi lookup marktail;
+    };
+  } tail.priority;
+} nres;
+
 feature nctx {
   lookup competing.groups {
     feature nctx;
@@ -188,3 +214,56 @@ feature gext {
     complex { (alef.isol behshape.medi)+ lookup markbeh heh.isol ^; };
   } group.exit;
 } gext;
+
+include(complex-chain-earlier-site.fea);
+include(complex-chain-unframed-replay.fea);
+include(complex-chain-winning-restart.fea);
+
+# Enter the same draft subtable through an ordinary contextual lookup.
+feature went {
+  lookup enter.winning {
+    feature went;
+    sub [behshape.init meem.medi]' lookup winning.restart;
+  } enter.winning;
+} went;
+
+feature wpri {
+  lookup winning.priority {
+    feature wpri;
+    complex {
+      behshape.init behshape.medi meem.medi behshape.medi lookup winning.group meem.fina ^;
+      behshape.init @winning.medials* behshape.medi lookup winning.earlier
+        @winning.medials* meem.medi @winning.medials* meem.fina ^;
+      (([alef.isol behshape.init]* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi lookup winning.group meem.medi* heh.isol;
+      behshape.init behshape.medi meem.medi behshape.medi lookup winning.earlier meem.fina waw.isol ^;
+    };
+  } winning.priority;
+} wpri;
+
+# Leave the grouped target in the beh class, as a data-collecting lookup can.
+# Its implicit resume then really has a beh available in backup.
+lookup winning.identity { sub behshape.medi by behshape.medi; } winning.identity;
+feature wnil {
+  lookup winning.unchanged {
+    feature wnil;
+    lookupflag IgnoreMarks;
+    complex {
+      behshape.init @winning.medials* behshape.medi lookup winning.earlier
+        @winning.medials* meem.medi @winning.medials* meem.fina ^;
+      ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+        behshape.medi lookup winning.identity meem.medi* heh.isol;
+    };
+  } winning.unchanged;
+} wnil;
+
+# An early resume behind far lookahead must visit every following H.
+feature prgs {
+  lookup resume.after.beh {
+    feature prgs;
+    complex {
+      alef.isol behshape.medi lookup markbeh meem.medi heh.isol* meem.fina;
+      heh.isol lookup change;
+    };
+  } resume.after.beh;
+} prgs;

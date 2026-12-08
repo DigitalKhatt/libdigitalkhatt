@@ -25,6 +25,7 @@ struct ComplexChainSubtable;
 
 namespace feayy {
 
+  namespace complex_chain { struct CompilerOptions; }
 
   class GraphiteRule;
   class RuleRegExp;
@@ -97,6 +98,8 @@ namespace feayy {
 
       DFA computeDFA(OtLayout& layout);
       void compileComplexChain(OtLayout& layout, ComplexChainSubtable& result) const;
+      void compileComplexChain(OtLayout& layout, ComplexChainSubtable& result,
+                               const complex_chain::CompilerOptions& options) const;
 
 
   protected:
@@ -120,6 +123,8 @@ namespace feayy {
 
 
       void accept(Visitor&) override;
+
+      const Pass& complexPass() const { return passes.at(0); }
 
       std::string name;
 
