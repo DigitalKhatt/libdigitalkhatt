@@ -41,13 +41,13 @@ the following `lookup expa.kashida;` runs again on the updated glyphs.
 ### How a GSUB step gathers candidates
 
 Madina’s JTST stretch schedule refers to the GSUB lookup `expa.kashida` by
-index. The lookup uses `IgnoreMarks`. Its `complex` block preserves all
-[15 rules][madina-kashida-rules] from the published `table(sub)` pass in
-source order. The excerpt shows two of them. The first selects a medial–final
+index. The lookup uses `IgnoreMarks`. The [15 rules][madina-kashida-rules]
+in its `complex` block follow the same order as the earlier `table(sub)`
+pass. The excerpt shows two of them. The first selects a medial–final
 join. The second selects the last eligible medial–medial join in its match
 and requires a later final glyph to confirm it.
 
-[madina-kashida-rules]: https://github.com/DigitalKhatt/madinafont/blob/3608c43da2bef6984c41fad43f5fcda6af5e8ef9/features.fea#L3231-L3253
+[madina-kashida-rules]: https://github.com/DigitalKhatt/madinafont/blob/a4c02c9cc47ed4232099095aa37719ad5816ce2b/features.fea#L3228-L3253
 
 ```fea
 complex {
