@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <tuple>
 
 namespace feayy::complex_chain {
 namespace {
@@ -210,12 +211,16 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
   return machine;
 }
 
-// Each edge writes every scalar slot of its destination once. Two such slots
-// may share storage if every incoming program sets or copies the same value
-// into both. Deciding this after determinization keeps the same states even
-// when two positions coincide on only some paths.
+// Each transition starts with a zeroed destination bank. Two scalar slots
+// can share storage if their writes agree on every incoming program.
 void coalescePositions(Machine& machine) {
   if (machine.positions < 2) return;
+  std::vector<unsigned> copySourceWidth(machine.programs.size());
+  for (size_t p = 0; p < machine.programs.size(); ++p)
+    for (const auto& op : machine.programs[p])
+      if (op.opcode == Machine::CopyPosition)
+        copySourceWidth[p] = std::max(copySourceWidth[p], op.operand + 1);
+
   std::vector<std::set<unsigned>> incoming(machine.nodes.size());
   for (const auto& node : machine.nodes)
     for (const auto& edge : node.edges) incoming[edge.node].insert(edge.program);
@@ -225,13 +230,20 @@ void coalescePositions(Machine& machine) {
   Machine compact;
   bool shared = false;
   for (size_t i = 0; i < incoming.size(); ++i) {
-    using Source = std::pair<Machine::Opcode, unsigned>;
-    std::vector<std::vector<Source>> sources;
+    // An unwritten slot can still be read by a final or copied by an edge.
+    const auto& node = machine.nodes[i];
+    unsigned readWidth = 0;
+    for (const auto& call : machine.finals[node.final].calls)
+      readWidth = std::max(readWidth, call.position + 1);
+    for (const auto& edge : node.edges)
+      readWidth = std::max(readWidth, copySourceWidth[edge.program]);
+    using Source = std::tuple<unsigned, Machine::Opcode, unsigned>;
+    std::vector<std::vector<Source>> sources(readWidth);
     for (unsigned program : incoming[i]) {
       for (const auto& op : machine.programs[program]) {
         if (op.opcode > Machine::ClearPosition) continue;
         if (op.target >= sources.size()) sources.resize(op.target + 1);
-        sources[op.target].emplace_back(op.opcode, op.operand);
+        sources[op.target].emplace_back(program, op.opcode, op.operand);
       }
     }
     std::map<std::vector<Source>, unsigned> ids;

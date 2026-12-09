@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "MPFont.h"
 #include "FeaParser/ComplexChainOptions.h"
+#include "FeaParser/ComplexChainTDFA.h"
 #include "FeaParser/driver.h"
 #include "FeaParser/feaast.h"
 #include "Layout/ComplexChainSubtable.h"
@@ -152,6 +153,32 @@ void checkFeatureRanges(const OtLayout& layout, hb_font_t* font, const char* tag
   }
 }
 
+// The feature compiler currently fills the scalar slots on every incoming edge.
+// Install a legal sparse program to exercise the optimizer through HarfBuzz.
+void installSparseRegisterFixture(OtLayout& layout) {
+  using namespace feayy::complex_chain;
+  auto* lookup = layout.lookups.at(layout.lookupsIndexByName.at("sparse.positions"));
+  auto& table = dynamic_cast<ComplexChainSubtable&>(*lookup->subtables.at(0));
+  table.ClassDef = {{layout.glyphCodePerName.at("behshape.medi"), 1},
+                    {layout.glyphCodePerName.at("meem.medi"), 2},
+                    {layout.glyphCodePerName.at("heh.isol"), 3}};
+  table.lookupNames = {"observe.first", "observe.second"};
+  Machine machine;
+  machine.positions = 4;
+  machine.entry = {0};
+  machine.nodes = {{0, {{1, 1, 1}, {2, 1, 2}}}, {1, {{3, 2, 3}}}, {2, {}}};
+  // B writes only r0, M only r1. H makes a second copy of r0. Both finals
+  // and the H transition read r3, which has never been set.
+  machine.programs = {{}, {{Machine::SetPosition, 0, 0}}, {{Machine::SetPosition, 1, 0}},
+                      {{Machine::CopyPosition, 0, 0}, {Machine::CopyPosition, 1, 1},
+                       {Machine::CopyPosition, 2, 0}, {Machine::CopyPosition, 3, 3}}};
+  machine.finals = {{}, {Machine::None, {{0, 0}, {1, 1}, {1, 3}}},
+                    {Machine::None, {{0, 0}, {1, 1}, {0, 2}, {1, 3}}}};
+  coalescePositions(machine);
+  if (machine.positions >= 4) throw std::runtime_error("Identical copies of r0 should share a position");
+  table.registers = std::move(machine);
+}
+
 void checkRegisterCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& observed) {
   const unsigned first = layout.gsublookupsIndexByName.at("observe.first");
   const unsigned second = layout.gsublookupsIndexByName.at("observe.second");
@@ -169,6 +196,10 @@ void checkRegisterCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& ob
   // The two paths enter the same state before H with different target assignments.
   expect("rshr", {w,b,h}, {{first,1},{second,1}});
   expect("rshr", {b,m,h}, {{first,0},{second,1}});
+  expect("rspr", {b}, {{first,0}});
+  expect("rspr", {m}, {{second,0}});
+  expect("rspr", {b,h}, {{first,0},{first,0}});
+  expect("rspr", {m,h}, {{second,0}});
   expect("rord", {i,b,"fatha",b,f}, {{first,1},{second,1},{first,3},{second,3}});
   expect("rord", {i,b,b}, {});
   expect("rord[0:3]", {i,b,b,f}, {});
@@ -251,6 +282,7 @@ int main(int argc, char** argv) {
     layout.useComplexChainFormat1 = draft;
     layout.loadLookupFile(argv[2]);
     if (argc == 4) recompileRegisterFixtures(layout, argv[2], argv[3]);
+    else installSparseRegisterFixture(layout);
     LookupCalls observed;
     std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> parent(layout.createFont(1), hb_font_destroy);
     std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> font(hb_font_create_sub_font(parent.get()), hb_font_destroy);

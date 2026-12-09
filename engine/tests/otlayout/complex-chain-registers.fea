@@ -86,6 +86,17 @@ feature rshr {
   } sometimes.same.position;
 } rshr;
 
+# The C++ test installs a sparse Format 2 program at this lookup.
+feature rspr {
+  lookup sparse.positions {
+    feature rspr;
+    complex {
+      behshape.medi lookup observe.first;
+      meem.medi lookup observe.second;
+    };
+  } sparse.positions;
+} rspr;
+
 feature rord {
   lookup observe.histories {
     feature rord;
