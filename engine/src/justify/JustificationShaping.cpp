@@ -662,14 +662,31 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
   }
 
   if (!stretchSpaceIndices.empty()) {
-    // Divide the width left by the final non-space advances evenly among spaces.
+    // Keep Madinah's extra room around ayah markers, but fit against the
+    // positioned glyph advances instead of the estimated stretch.
     const auto spaceCount = static_cast<std::int64_t>(stretchSpaceIndices.size());
     const auto target = static_cast<std::int64_t>(std::floor(lineWidth / fontScale));
-    const auto totalSpaceWidth = std::max(target - currentlineWidth, spaceCount * justResult.minimumStretchSpacing.value());
+    const auto baseWidth = justResult.minimumStretchSpacing.value();
+    const auto totalSpaceWidth = std::max(target - currentlineWidth, spaceCount * baseWidth);
+    const auto budget = [&](std::size_t index) {
+      return lineTextInfo.spaces.at(lineLayout.glyphs[index].cluster) == SpaceType::Aya
+          ? justResult.ayaStretchBudget : justResult.simpleStretchBudget;
+    };
+    std::int64_t totalBudget = 0;
+    if (justResult.simpleStretchBudget != justResult.ayaStretchBudget) {
+      for (const auto index : stretchSpaceIndices) totalBudget += budget(index);
+    }
+    const auto extra = totalSpaceWidth - spaceCount * baseWidth;
+    const auto budgeted = std::min(extra, totalBudget);
+    const auto even = totalSpaceWidth - budgeted;
     std::int64_t assignedWidth = 0;
+    std::int64_t cumulativeBudget = 0;
     for (std::int64_t i = 0; i < spaceCount; ++i) {
-      const auto cumulativeWidth = (i + 1) * totalSpaceWidth / spaceCount;
-      lineLayout.glyphs[stretchSpaceIndices[i]].x_advance = static_cast<int>(cumulativeWidth - assignedWidth);
+      const auto index = stretchSpaceIndices[i];
+      cumulativeBudget += budget(index);
+      const auto cumulativeWidth = (i + 1) * even / spaceCount
+          + (totalBudget ? cumulativeBudget * budgeted / totalBudget : 0);
+      lineLayout.glyphs[index].x_advance = static_cast<int>(cumulativeWidth - assignedWidth);
       assignedWidth = cumulativeWidth;
     }
     currentlineWidth += static_cast<int>(totalSpaceWidth);
