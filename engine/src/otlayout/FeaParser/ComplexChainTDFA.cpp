@@ -34,7 +34,7 @@ template <typename T> struct Pool {
   unsigned intern(T value) {
     auto [it, added] = ids.try_emplace(std::move(value), unsigned(ids.size()));
     if (added) {
-      if (ids.size() > UINT16_MAX) throw std::runtime_error("register table exceeds 65535 entries");
+      if (ids.size() > UINT16_MAX) throw std::runtime_error("TDFA table exceeds 65535 entries");
       values.push_back(&it->first);
     }
     return it->second;
@@ -44,6 +44,27 @@ template <typename T> struct Pool {
   }
 };
 using PositionId = std::pair<unsigned, int>; // Negative positions consume padding before a shorter backtrack.
+template <typename F>
+void entryPositions(const std::vector<TaggedRule>& rules, unsigned backup, F visit) {
+  for (unsigned r = 0; r < rules.size(); ++r) {
+    const auto& rule = rules[r];
+    if (rule.backup == backup) for (int p : rule.entry) visit(PositionId{r, p});
+    if (rule.backup < backup) visit(PositionId{r, int(rule.backup) - int(backup)});
+  }
+}
+
+// Both TDFA constructions enumerate predecessors in source-position order.
+// The first edge reaching a destination supplies its tags in either encoding.
+template <typename F>
+void successors(const TaggedRule& rule, int p, unsigned cls, F visit) {
+  if (p < 0) {
+    static const std::vector<unsigned> empty;
+    if (p == -1) for (int q : rule.entry) visit(q, empty);
+    else visit(p + 1, empty);
+  } else if (p != rule.end() && rule.positions[p].classes.contains(cls)) {
+    for (const auto& e : rule.positions[p].edges) visit(e.next, e.calls);
+  }
+}
 using Config = std::map<PositionId, Machine::Final>;
 struct Transfer {
   Machine::Final value;
@@ -90,7 +111,8 @@ Languages residualLanguages(const std::vector<TaggedRule>& rules) {
   }
 }
 
-void pruneLowerPriority(Transfers& moves, const Languages& languages) {
+template <typename Moves>
+void pruneLowerPriority(Moves& moves, const Languages& languages) {
   if (languages.empty()) return;
   std::map<unsigned, unsigned> firstRule;
   std::erase_if(moves, [&](const auto& item) {
@@ -159,11 +181,7 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
   }
   for (unsigned backup = 0; backup <= maxBackup; ++backup) {
     Config entry;
-    for (unsigned i = 0; i < rules.size(); ++i) {
-      const auto& rule = rules[i];
-      if (rule.backup == backup) for (int p : rule.entry) entry[{i,p}] = {};
-      if (rule.backup < backup) entry[{i,int(rule.backup)-int(backup)}] = {};
-    }
+    entryPositions(rules, backup, [&](PositionId id) { entry[id] = {}; });
     machine.entry.push_back(states.intern(std::move(entry)));
   }
   for (size_t i = 0; i < states.values.size(); ++i) {
@@ -178,16 +196,9 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
       Transfers moves;
       for (const auto& [id, value] : state) {
         auto [r, p] = id;
-        const auto& rule = rules[r];
-        if (p < 0) {
-          if (p == -1) for (int q : rule.entry) moves.try_emplace({r,q});
-          else moves.try_emplace({r,p+1});
-          continue;
-        }
-        if (p == rule.end() || !rule.positions[p].classes.contains(cls)) continue;
-        for (const auto& e : rule.positions[p].edges) {
-          auto [it, first] = moves.try_emplace({r,e.next});
-          if (!first) continue; // VMF chooses the lowest source predecessor on a merge.
+        successors(rules[r], p, cls, [&](int q, const auto& calls) {
+          auto [it, first] = moves.try_emplace({r,q});
+          if (!first) return;
           auto& move = it->second;
           move.value = value;
           if (capture) {
@@ -195,8 +206,8 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
               move.value.calls = {{0, capture->delayed ? Pending : Machine::None}};
             else if (!move.value.calls.empty() && move.value.calls.front().position == Pending)
               move.value.calls.front().position = Machine::None;
-          } else move.record(e.calls, history[r]);
-        }
+          } else move.record(calls, history[r]);
+        });
       }
       if (moves.empty()) continue;
       pruneLowerPriority(moves, languages);
@@ -208,6 +219,57 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
   }
   finals.appendTo(machine.finals);
   programs.appendTo(machine.programs);
+  return machine;
+}
+
+// A slot identifies a live NFA position, not a runtime register. Recording
+// the edge taken at each glyph suffices to recover the winner in reverse.
+digitalkhatt::opentype::BacklinkMachine compileBacklinks(const std::vector<TaggedRule>& rules, unsigned classes) {
+  using Backlinks = digitalkhatt::opentype::BacklinkMachine;
+  using State = std::vector<PositionId>;
+  Backlinks machine;
+  Pool<State> states;
+  Pool<std::vector<Backlinks::Link>> rows;
+  Pool<std::vector<unsigned>> actions;
+  const auto languages = residualLanguages(rules);
+  unsigned maxBackup = 0;
+  for (const auto& rule : rules) maxBackup = std::max(maxBackup, rule.backup);
+  for (unsigned back = 0; back <= maxBackup; ++back) {
+    State entry;
+    entryPositions(rules, back, [&](PositionId id) { entry.push_back(id); });
+    machine.entry.push_back(states.intern(std::move(entry)));
+  }
+  for (size_t i = 0; i < states.values.size(); ++i) {
+    const auto& state = *states.values[i];
+    if (state.size() > UINT16_MAX) throw std::runtime_error("too many live TDFA positions");
+    Backlinks::Node node{unsigned(state.size())};
+    for (unsigned slot = 0; slot < state.size(); ++slot) {
+      auto [r, p] = state[slot];
+      if (p == rules[r].end()) { node.finalSlot = slot; break; }
+    }
+    for (unsigned cls = 0; cls <= classes; ++cls) {
+      std::map<PositionId, Backlinks::Link> moves;
+      for (unsigned slot = 0; slot < state.size(); ++slot) {
+        auto [r, p] = state[slot];
+        successors(rules[r], p, cls, [&](int q, const auto& calls) {
+          auto [it, first] = moves.try_emplace({r, q});
+          if (first) it->second = {slot, actions.intern(calls)};
+        });
+      }
+      if (moves.empty()) continue;
+      pruneLowerPriority(moves, languages);
+      State next;
+      std::vector<Backlinks::Link> row;
+      for (const auto& [id, link] : moves) {
+        next.push_back(id);
+        row.push_back(link);
+      }
+      node.edges.push_back({cls, states.intern(std::move(next)), rows.intern(std::move(row))});
+    }
+    machine.nodes.push_back(std::move(node));
+  }
+  rows.appendTo(machine.rows);
+  actions.appendTo(machine.actions);
   return machine;
 }
 

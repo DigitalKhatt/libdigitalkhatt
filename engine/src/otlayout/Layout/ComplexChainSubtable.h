@@ -3,6 +3,7 @@
 
 #include "Subtable.h"
 #include "ComplexChainRegisters.h"
+#include "ComplexChainBacklinks.h"
 #include <compare>
 #include <cstdint>
 #include <map>
@@ -34,12 +35,13 @@ struct ChainNode {
 };
 }  // namespace digitalkhatt::opentype
 
-// The draft format and the register extension share the private GSUB lookup type.
+// All complex encodings share one GSUB lookup type and one feature-language frontend.
 struct ComplexChainSubtable : Subtable {
   using Subtable::Subtable;
 
   uint16_t SubstFormat = 2;
   digitalkhatt::opentype::RegisterMachine registers;
+  digitalkhatt::opentype::BacklinkMachine backlinks;
   std::map<uint16_t, uint16_t> ClassDef;
   unsigned minBackup = 0;
   unsigned maxLoop = 8;

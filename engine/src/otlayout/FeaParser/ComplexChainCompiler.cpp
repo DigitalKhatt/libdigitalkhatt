@@ -58,7 +58,7 @@ struct Frontend {
 
   int lookup(RuleRegExpAction& tag) {
     if (tag.getType() == RuleRegExpActionType::STARTNEWMATCH) return ChainAction::Restart;
-    if (tag.getType() != RuleRegExpActionType::LOOKUP) throw std::runtime_error("the draft has no named host action");
+    if (tag.getType() != RuleRegExpActionType::LOOKUP) throw std::runtime_error("a complex lookup cannot invoke a named host action");
     auto& names = table.lookupNames;
     auto it = std::find(names.begin(), names.end(), tag.name());
     auto id = it - names.begin();
@@ -216,7 +216,7 @@ TaggedRule taggedRule(const SourceRule& rule, const Alphabet& alphabet) {
 
 void Pass::compileComplexChain(OtLayout& layout, ComplexChainSubtable& table) const {
   CompilerOptions options;
-  if (layout.useComplexChainFormat1) options.format = OutputFormat::Draft;
+  options.format = layout.complexChainFormat;
   compileComplexChain(layout, table, options);
 }
 
@@ -238,6 +238,11 @@ void Pass::compileComplexChain(OtLayout& layout, ComplexChainSubtable& table,
       tagged.push_back(taggedRule(rule, source.alphabet));
     }
     number = 0;
+    if (options.format == OutputFormat::Backlinks) {
+      table.SubstFormat = 3;
+      table.backlinks = compileBacklinks(tagged, source.alphabet.size);
+      return;
+    }
     auto machine = compileRegisters(tagged, source.alphabet.size);
     if (options.format == OutputFormat::Draft) {
       table.SubstFormat = 1;

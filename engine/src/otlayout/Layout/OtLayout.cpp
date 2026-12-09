@@ -695,7 +695,7 @@ static hb_bool_t apply_lookup(hb_font_t* font, void* font_data,
   auto subtable = lookupTable->subtables.at(c->subtable_index);
 
   if (lookupTable->type == Lookup::fsmgsub || lookupTable->type == Lookup::fsmgpos) {
-    FSMSubtable* subtableTable = static_cast<FSMSubtable*>(subtable);
+    StandaloneFSMSubtable* subtableTable = static_cast<StandaloneFSMSubtable*>(subtable);
     layout->executeFSM(*subtableTable, c);
   }
 
@@ -1612,7 +1612,7 @@ void OtLayout::applyJustFeature(hb_buffer_t* buffer, bool& needgpos, double& dif
   for (auto& table : tables) {
     if (table->name == "just") {
       for (auto& subtable : table->subtables) {
-        if (auto dd = dynamic_cast<FSMSubtable*>(subtable)) {
+        if (auto dd = dynamic_cast<StandaloneFSMSubtable*>(subtable)) {
           fsmDriver.executeFSM(*dd, buffer);
         }
       }
@@ -1857,7 +1857,7 @@ void OtLayout::applyJustFeature_old(hb_buffer_t* buffer, bool& needgpos, double&
   for (auto& table : tables) {
     if (table->name == "just") {
       for (auto& subtable : table->subtables) {
-        if (auto dd = dynamic_cast<FSMSubtable*>(subtable)) {
+        if (auto dd = dynamic_cast<StandaloneFSMSubtable*>(subtable)) {
           fsmDriver.executeFSM(*dd, buffer);
         }
       }

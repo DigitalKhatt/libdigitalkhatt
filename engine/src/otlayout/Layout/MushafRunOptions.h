@@ -15,6 +15,7 @@ struct MushafRunOptions {
   std::string style = "same-size-by-page";
   std::string shrink = "none";
   std::string features = "features.fea";
+  unsigned complexFormat = unsigned(feayy::complex_chain::OutputFormat::Registers);
   std::string database, resources, pdfResources;
   std::string stretchPolicy, shrinkPolicy;
   std::vector<std::string> disabledLookups;

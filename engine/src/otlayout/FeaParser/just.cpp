@@ -109,32 +109,22 @@ namespace feayy {
       return;
     }
 
-    std::unique_ptr<Lookup> standalone;
-    Lookup* target = lookup;
-    if (target) {
-      if (tableDefinition.name != "sub" && tableDefinition.name != "pos")
-        throw std::runtime_error("Expected table(sub) or table(pos) in " + target->name);
-      const auto type = tableDefinition.name == "sub" ? Lookup::Type(Lookup::fsmgsub)
-                                                      : Lookup::Type(Lookup::fsmgpos);
-      if (target->type != Lookup::none && target->type != type)
-        throw std::runtime_error("Cannot mix lookup types in " + target->name);
-      target->type = type;
-    } else {
-      standalone = std::make_unique<Lookup>(otlayout);
-      target = standalone.get();
-      target->type = Lookup::fsmgsub;
-      target->name = tableDefinition.name;
-      otlayout->setDisabled(target);
-    }
+    // A standalone named VMF table has its own pass grammar and host actions.
+    // Complex substitution lookups are always compiled by the branch above.
+    if (lookup) throw std::runtime_error("Expected a complex block in " + lookup->name);
+    auto standalone = std::make_unique<Lookup>(otlayout);
+    standalone->type = Lookup::fsmgsub;
+    standalone->name = tableDefinition.name;
+    otlayout->setDisabled(standalone.get());
 
     for (auto& pass : tableDefinition.passes) {
-      auto fsm = std::make_unique<FSMSubtable>(target);
+      auto fsm = std::make_unique<StandaloneFSMSubtable>(standalone.get());
       fsm->name = tableDefinition.name + std::to_string(pass.number());
       fsm->dfa = pass.computeDFA(*otlayout);
-      target->subtables.push_back(fsm.release());
+      standalone->subtables.push_back(fsm.release());
     }
 
-    if (standalone && !target->subtables.empty()) otlayout->addTable(standalone.release());
+    if (!standalone->subtables.empty()) otlayout->addTable(standalone.release());
   }
 
 

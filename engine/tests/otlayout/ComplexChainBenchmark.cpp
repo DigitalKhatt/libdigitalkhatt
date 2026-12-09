@@ -70,7 +70,8 @@ int main(int argc, char** argv) {
     if (!pass) throw std::runtime_error("Missing complex subtable");
     std::vector<Trial> trials{
       {"format2", {OutputFormat::Registers}},
-      {"format1", {OutputFormat::Draft}}
+      {"format1", {OutputFormat::Draft}},
+      {"format3", {OutputFormat::Backlinks}}
     };
     for (unsigned round = 0; round <= repetitions; ++round) {
       for (size_t j = 0; j < trials.size(); ++j) {
@@ -84,14 +85,15 @@ int main(int argc, char** argv) {
         try {
           pass->compileComplexChain(layout, table, options);
         } catch (const std::runtime_error& e) {
-          if (round || trial.options.format == OutputFormat::Registers) throw;
+          if (round || trial.options.format != OutputFormat::Draft) throw;
           std::cerr << trial.name << ": " << e.what() << '\n';
           continue;
         }
         auto data = table.getOpenTypeTable(true);
         const auto elapsed = std::chrono::steady_clock::now() - start;
         if (!round) {
-          trial.nodes = table.SubstFormat == 2 ? table.registers.nodes.size() : table.ChainNode.size();
+          trial.nodes = table.SubstFormat == 3 ? table.backlinks.nodes.size() :
+                        table.SubstFormat == 2 ? table.registers.nodes.size() : table.ChainNode.size();
           if (options.format == OutputFormat::Registers) {
             if (data != lookup->subtables.at(0)->getOpenTypeTable(true))
               throw std::runtime_error("Format 2 differs from the compiled font");

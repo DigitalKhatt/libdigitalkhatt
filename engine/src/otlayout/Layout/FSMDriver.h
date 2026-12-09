@@ -13,7 +13,7 @@
 #include <vector>
 
 class OtLayout;
-struct FSMSubtable;
+struct StandaloneFSMSubtable;
 struct hb_buffer_t;
 namespace OT {
   struct hb_ot_apply_context_t;
@@ -33,7 +33,7 @@ public:
 
 	FSMDriver(OtLayout& layout);
 
-	void executeFSM(FSMSubtable& table, OT::hb_ot_apply_context_t* context);
+	void executeFSM(StandaloneFSMSubtable& table, OT::hb_ot_apply_context_t* context);
 
 private:
 	OtLayout& layout;

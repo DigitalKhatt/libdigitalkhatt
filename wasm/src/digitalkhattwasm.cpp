@@ -62,6 +62,7 @@ EMSCRIPTEN_BINDINGS(digitalkhattwasm) {
   class_<OtLayoutMushaf>("OtLayoutMushaf")
     .constructor<>()
     .constructor<std::string>()
+    .constructor<std::string, unsigned>()
     .function("executeMetapost", &OtLayoutMushaf::executeMetapost)
     .function("drawPathByName", &OtLayoutMushaf::drawPath)
     .function("shapeText", &OtLayoutMushaf::shapeText)

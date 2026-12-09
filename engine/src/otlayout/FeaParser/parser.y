@@ -376,7 +376,6 @@ gsubrule
 	| multiplesub {$$ = $1;}
 	| alternatesub {$$ = $1;}
 	| contextualligagsub {$$ = $1;}
-	| TABLE '(' SUBSTITUTE ')' passes ENDTABLE { $passes->name = "sub" ;$$ = $passes;}
 	| COMPLEX '{' rules '}' {
 		auto* block = new TableDefinition("complex");
 		block->updatePass(std::move($rules));

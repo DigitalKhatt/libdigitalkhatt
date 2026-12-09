@@ -20,6 +20,7 @@
 #include <unordered_set>
 
 #include "FSMDriver.h"
+#include "ComplexChainOptions.h"
 #include "JustificationContext.h"
 #include "ParameterJson.h"
 #include "commontypes.h"
@@ -235,7 +236,7 @@ class OtLayout {
   static int MAXSPACEWIDTH;
 
   // Select the original complex draft when compiling feature sources for this layout.
-  bool useComplexChainFormat1 = false;
+  feayy::complex_chain::OutputFormat complexChainFormat = feayy::complex_chain::OutputFormat::Registers;
   std::string import;
 
   std::vector<Lookup*> gsublookups;
@@ -349,7 +350,7 @@ class OtLayout {
   void setLookupDisabled(std::string lookupName, bool disabled);
   const std::unordered_set<std::string>& disabledLookupNames() const { return disabledLookups; }
 
-  void executeFSM(FSMSubtable& subtable, OT::hb_ot_apply_context_t* c) {
+  void executeFSM(StandaloneFSMSubtable& subtable, OT::hb_ot_apply_context_t* c) {
     fsmDriver.executeFSM(subtable, c);
   }
 

@@ -78,6 +78,24 @@ void recompileRegisterFixtures(OtLayout& layout, const fs::path& features, std::
   }
 }
 
+void installMixedFormats(OtLayout& layout, const fs::path& features) {
+  using namespace feayy::complex_chain;
+  feayy::FeaContext context(&layout);
+  feayy::Driver driver(context);
+  if (!driver.parse_file(features.string())) throw std::runtime_error("Cannot parse mixed format fixture");
+  auto* lookup = layout.lookups.at(layout.lookupsIndexByName.at("mixed.formats"));
+  unsigned index = 0;
+  for (auto* stmt : context.lookups.at(lookup->name)->getStmts()) {
+    auto* block = dynamic_cast<feayy::TableDefinition*>(stmt);
+    if (!block || block->name != "complex") continue;
+    auto table = std::make_unique<ComplexChainSubtable>(lookup);
+    table->name = lookup->name;
+    block->complexPass().compileComplexChain(layout, *table, CompilerOptions{checkedOutputFormat(index + 1)});
+    delete std::exchange(lookup->subtables.at(index++), table.release());
+  }
+  if (index != 3) throw std::runtime_error("Expected three complex passes");
+}
+
 template <class Sequence>
 auto makeBuffer(const OtLayout& layout, const Sequence& input) {
   std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)> buffer(hb_buffer_create(), hb_buffer_destroy);
@@ -179,7 +197,7 @@ void installSparseRegisterFixture(OtLayout& layout) {
   table.registers = std::move(machine);
 }
 
-void checkRegisterCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& observed) {
+void checkTdfaCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& observed) {
   const unsigned first = layout.gsublookupsIndexByName.at("observe.first");
   const unsigned second = layout.gsublookupsIndexByName.at("observe.second");
   const char *i = "behshape.init", *b = "behshape.medi", *m = "meem.medi", *f = "meem.fina";
@@ -196,10 +214,13 @@ void checkRegisterCalls(const OtLayout& layout, hb_font_t* font, LookupCalls& ob
   // The two paths enter the same state before H with different target assignments.
   expect("rshr", {w,b,h}, {{first,1},{second,1}});
   expect("rshr", {b,m,h}, {{first,0},{second,1}});
-  expect("rspr", {b}, {{first,0}});
-  expect("rspr", {m}, {{second,0}});
-  expect("rspr", {b,h}, {{first,0},{first,0}});
-  expect("rspr", {m,h}, {{second,0}});
+  // The register-only fixture installs a hand-written sparse register program.
+  if (layout.complexChainFormat == feayy::complex_chain::OutputFormat::Registers) {
+    expect("rspr", {b}, {{first,0}});
+    expect("rspr", {m}, {{second,0}});
+    expect("rspr", {b,h}, {{first,0},{first,0}});
+    expect("rspr", {m,h}, {{second,0}});
+  }
   expect("rord", {i,b,"fatha",b,f}, {{first,1},{second,1},{first,3},{second,3}});
   expect("rord", {i,b,b}, {});
   expect("rord[0:3]", {i,b,b,f}, {});
@@ -278,10 +299,13 @@ int main(int argc, char** argv) {
     digitalkhatt::project::ProjectGlyphSources::load(project).registerWith(mp);
     OtLayout layout(&mp, true, true);
     layout.useNormAxisValues = false;
-    const bool draft = argc == 4;
-    layout.useComplexChainFormat1 = draft;
+    using feayy::complex_chain::OutputFormat;
+    const bool backlinks = argc == 4 && std::string_view(argv[3]) == "backlinks";
+    const bool draft = argc == 4 && !backlinks;
+    layout.complexChainFormat = backlinks ? OutputFormat::Backlinks : draft ? OutputFormat::Draft : OutputFormat::Registers;
     layout.loadLookupFile(argv[2]);
-    if (argc == 4) recompileRegisterFixtures(layout, argv[2], argv[3]);
+    if (draft) recompileRegisterFixtures(layout, argv[2], argv[3]);
+    else if (backlinks) installMixedFormats(layout, argv[2]);
     else installSparseRegisterFixture(layout);
     LookupCalls observed;
     std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> parent(layout.createFont(1), hb_font_destroy);
@@ -353,7 +377,7 @@ int main(int argc, char** argv) {
       for (const auto& action : node.ChainAction)
         if (action.lookup == ChainAction::Restart)
           throw std::runtime_error("The unique site has no caret and needs no restart");
-    if (unique.SubstFormat != (draft ? 1 : 2)) throw std::runtime_error("Wrong default subtable format");
+    if (unique.SubstFormat != static_cast<unsigned>(layout.complexChainFormat)) throw std::runtime_error("Wrong default subtable format");
 
     if (draft && complexTable("penultimate").ChainNode.size() != 4)
       throw std::runtime_error("Expected a four-node sliding window in draft format");
@@ -683,8 +707,10 @@ int main(int argc, char** argv) {
       check(layout, font.get(), "prgs", run, expected);  // Resume after B.
     }
     if (!draft) {
-      checkRegisterCalls(layout, font.get(), observed);
-      if (complexTable("ordered.calls").registers.positions != 1)
+      test("mixd", {h,h,h}, {"heh.fina","heh.fina","heh.fina"});
+      test("mixd[1:2]", {h,h,h}, {h,"heh.fina",h});
+      checkTdfaCalls(layout, font.get(), observed);
+      if (!backlinks && complexTable("ordered.calls").registers.positions != 1)
         throw std::runtime_error("Two lookup calls and a caret on the same glyph need one position");
       if (complexTable("observe.carets").registers.histories || complexTable("observe.progress").registers.histories)
         throw std::runtime_error("A loop without a repeated nested lookup needs only scalar positions");
@@ -715,7 +741,7 @@ int main(int argc, char** argv) {
       run.push_back(f);
       calls.push_back(f);
       check(layout, font.get(), "rlog", run, calls);
-      if (!complexTable("repeated.choices").registers.histories)
+      if (!backlinks && !complexTable("repeated.choices").registers.histories)
         throw std::runtime_error("Repeated choices must carry a winning action history");
       run = {i,b,b};
       run.insert(run.end(), 300, m);
@@ -751,7 +777,7 @@ int main(int argc, char** argv) {
 
     auto rejects = [&](const char* file, const char* diagnostic) {
       OtLayout invalid(&mp, true, true);
-      invalid.useComplexChainFormat1 = draft;
+      invalid.complexChainFormat = layout.complexChainFormat;
       try {
         invalid.loadLookupFile((fs::path(argv[2]).parent_path() / file).string());
         invalid.getGSUB();

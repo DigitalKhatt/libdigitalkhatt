@@ -387,7 +387,7 @@ digitalkhatt::ByteBuffer SingleSubtableWithParameters::getOpenTypeTable(bool ext
   return root;
 }
 
-digitalkhatt::ByteBuffer FSMSubtable::getOpenTypeTable(bool extended) {
+digitalkhatt::ByteBuffer StandaloneFSMSubtable::getOpenTypeTable(bool extended) {
   const auto checkedOffset16 = [](std::size_t value,
                                   const char* description) {
     if (value > std::numeric_limits<std::uint16_t>::max()) {

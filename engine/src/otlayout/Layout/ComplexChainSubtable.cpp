@@ -35,60 +35,115 @@ ByteBuffer writeClassDef(const std::map<uint16_t, uint16_t>& classes) {
   }
   return bytes;
 }
-// Offsets in the header are relative to the subtable. Each slice indexes a
-// flat array, so the subsetter can preserve programs while renumbering lookups.
+// Both extensions use subtable-relative offsets and counted, flat sections.
+struct MachineWriter {
+  ByteBuffer out;
+  size_t offsetBase;
+  void word(size_t value) {
+    if (value > UINT16_MAX) throw std::runtime_error("complex subtable field exceeds uint16");
+    out.writeU16(uint16_t(value));
+  }
+  void wide(size_t value) {
+    if (value > UINT32_MAX) throw std::runtime_error("complex subtable field exceeds uint32");
+    out.writeU32(uint32_t(value));
+  }
+  void section(unsigned id) {
+    if (out.size() > UINT32_MAX) throw std::runtime_error("complex subtable exceeds Offset32");
+    out.patchU32(offsetBase + 4 * id, uint32_t(out.size()));
+  }
+  void directories(const ComplexChainSubtable& table, const std::vector<uint16_t>& lookups,
+                   const std::vector<unsigned>& entry) {
+    if (entry.empty()) throw std::runtime_error("complex subtable has no entry state");
+    word(entry.size() - 1);
+    offsetBase = out.size();
+    for (unsigned i = 0; i < 8; ++i) wide(0);
+    for (unsigned node : entry) word(node);
+    section(0);
+    out.append(writeClassDef(table.ClassDef));
+    section(1);
+    word(lookups.size());
+    for (auto l : lookups) word(l);
+  }
+};
+
 ByteBuffer writeRegisters(const ComplexChainSubtable& table, const std::vector<uint16_t>& lookups) {
   using Machine = digitalkhatt::opentype::RegisterMachine;
   const auto& m = table.registers;
-  ByteBuffer out;
-  auto word = [&](size_t x) {
-    if (x > UINT16_MAX) throw std::runtime_error(table.name + ": register field exceeds uint16");
-    out.writeU16(uint16_t(x));
-  };
-  auto wide = [&](size_t x) {
-    if (x > UINT32_MAX) throw std::runtime_error(table.name + ": register table exceeds Offset32");
-    return uint32_t(x);
-  };
-  word(2); word(m.positions); word(m.histories); word(m.entry.size() - 1);
-  for (unsigned i = 0; i < 8; ++i) out.writeU32(0);
-  for (unsigned node : m.entry) word(node);
-  auto section = [&](unsigned id) { out.patchU32(8 + 4 * id, wide(out.size())); };
-  section(0);
-  out.append(writeClassDef(table.ClassDef));
-  section(1);
-  word(lookups.size());
-  for (auto l : lookups) word(l);
-  section(2);
-  word(m.nodes.size());
+  MachineWriter w;
+  w.word(2); w.word(m.positions); w.word(m.histories);
+  w.directories(table, lookups, m.entry);
+  w.section(2);
+  w.word(m.nodes.size());
   size_t count = 0;
   for (const auto& n : m.nodes) {
-    word(n.final); out.writeU32(wide(count)); word(n.edges.size());
+    w.word(n.final); w.wide(count); w.word(n.edges.size());
     count += n.edges.size();
   }
-  section(3);
-  out.writeU32(wide(count));
+  w.section(3);
+  w.wide(count);
   for (const auto& n : m.nodes) for (const auto& e : n.edges) {
-    word(e.classIndex); word(e.node); word(e.program);
+    w.word(e.classIndex); w.word(e.node); w.word(e.program);
   }
-  section(4);
-  word(m.programs.size());
+  w.section(4);
+  w.word(m.programs.size());
   count = 0;
-  for (const auto& p : m.programs) { out.writeU32(wide(count)); word(p.size()); count += p.size(); }
-  section(5);
-  out.writeU32(wide(count));
+  for (const auto& p : m.programs) { w.wide(count); w.word(p.size()); count += p.size(); }
+  w.section(5);
+  w.wide(count);
   for (const auto& p : m.programs) for (const auto& op : p) {
-    word(op.opcode); word(op.target); word(op.operand);
+    w.word(op.opcode); w.word(op.target); w.word(op.operand);
   }
-  section(6);
-  word(m.finals.size());
+  w.section(6);
+  w.word(m.finals.size());
   count = 0;
   for (const auto& f : m.finals) {
-    word(f.history); out.writeU32(wide(count)); word(f.calls.size()); count += f.calls.size();
+    w.word(f.history); w.wide(count); w.word(f.calls.size()); count += f.calls.size();
   }
-  section(7);
-  out.writeU32(wide(count));
-  for (const auto& f : m.finals) for (const Machine::Call& a : f.calls) { word(a.lookup); word(a.position); }
-  return out;
+  w.section(7);
+  w.wide(count);
+  for (const auto& f : m.finals) for (const Machine::Call& a : f.calls) { w.word(a.lookup); w.word(a.position); }
+  return std::move(w.out);
+}
+
+ByteBuffer writeBacklinks(const ComplexChainSubtable& table, const std::vector<uint16_t>& lookups) {
+  const auto& m = table.backlinks;
+  MachineWriter w;
+  w.word(3);
+  w.directories(table, lookups, m.entry);
+  w.section(2);
+  w.word(m.nodes.size());
+  size_t count = 0;
+  for (const auto& n : m.nodes) {
+    w.word(n.slotCount); w.word(n.finalSlot); w.wide(count); w.word(n.edges.size());
+    count += n.edges.size();
+  }
+  w.section(3);
+  w.wide(count);
+  for (const auto& n : m.nodes) for (const auto& e : n.edges) {
+    w.word(e.classIndex); w.word(e.node); w.word(e.row);
+  }
+  w.section(4);
+  w.word(m.rows.size());
+  count = 0;
+  for (const auto& row : m.rows) {
+    unsigned sourceSlots = 0;
+    for (const auto& link : row) sourceSlots = std::max(sourceSlots, link.predecessor + 1);
+    w.word(sourceSlots); w.wide(count); w.word(row.size());
+    count += row.size();
+  }
+  w.section(5);
+  w.wide(count);
+  for (const auto& row : m.rows) for (const auto& link : row) {
+    w.word(link.predecessor); w.word(link.actionList);
+  }
+  w.section(6);
+  w.word(m.actions.size());
+  count = 0;
+  for (const auto& list : m.actions) { w.wide(count); w.word(list.size()); count += list.size(); }
+  w.section(7);
+  w.wide(count);
+  for (const auto& list : m.actions) for (unsigned action : list) w.word(action);
+  return std::move(w.out);
 }
 }  // namespace
 
@@ -110,6 +165,8 @@ digitalkhatt::ByteBuffer ComplexChainSubtable::getOpenTypeTable(bool) {
   }
 
   if (SubstFormat == 2) return writeRegisters(*this, lookupIndices);
+  if (SubstFormat == 3) return writeBacklinks(*this, lookupIndices);
+  if (SubstFormat != 1) throw std::runtime_error(name + ": unknown complex subtable format");
   ByteBuffer bytes;
   const auto numNodes = checked16(ChainNode.size(), "numNodes");
   const auto classDefOffset = checked16(10 + 2 * backupNode.size() + 4 * numNodes, "ClassDef offset");

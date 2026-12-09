@@ -42,7 +42,11 @@ class OtLayoutMushaf {
 public:
   OtLayoutMushaf() : OtLayoutMushaf("madina.mp") {}
 
-  explicit OtLayoutMushaf(const std::string &fontFile) {
+  explicit OtLayoutMushaf(const std::string &fontFile)
+      : OtLayoutMushaf(fontFile, unsigned(feayy::complex_chain::OutputFormat::Registers)) {}
+
+  OtLayoutMushaf(const std::string &fontFile, unsigned complexFormat) {
+    const auto format = feayy::complex_chain::checkedOutputFormat(complexFormat);
     initializationStage = "reading font assets";
     const auto read = [](const std::string &path) {
       std::ifstream file(path, std::ios::binary);
@@ -57,6 +61,7 @@ public:
     digitalkhatt::project::ProjectGlyphSources::load(fontFile).registerWith(mpFont);
     initializationStage = "OtLayout construction";
     layout = std::make_unique<OtLayout>(&mpFont, true);
+    layout->complexChainFormat = format;
     layout->useNormAxisValues = false;
     initializationStage = "feature loading";
     const auto directory = std::filesystem::path(fontFile).parent_path();

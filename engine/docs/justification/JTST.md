@@ -91,7 +91,7 @@ fitter to apply the accepted changes.
 
 With `--complex-format 1`, the compiler can encode this same Madina block in
 the original OpenType draft using chain actions and restarts. It reports a
-compile-time error for blocks it cannot encode in that format.
+compile-time error for blocks it cannot encode in that format. With `--complex-format 3`, a multi-pass TDFA records the transitions and traces the winning lookup calls backwards, then executes them in source order. All three formats expose the same GSUB lookup to the JTST step.
 [Format 1 compiler](../../src/otlayout/FeaParser/ComplexChainDraft.cpp#L388) · [OpenType draft](https://github.com/OpenType/opentype-layout/blob/68cd7a85ab4831bae2a2d36bc6389cb1a30eb729/proposals/complex_contextual.md#chainaction)
 
 ## How the shaper fits a line

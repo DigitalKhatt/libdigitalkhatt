@@ -29,6 +29,7 @@ struct Capture {
 };
 Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
                          std::optional<Capture> capture = {});
+digitalkhatt::opentype::BacklinkMachine compileBacklinks(const std::vector<TaggedRule>& rules, unsigned classes);
 void coalescePositions(Machine& machine);
 void compileDraft(const Machine& machine, const std::vector<TaggedRule>& rules, unsigned classes,
                   const CompilerOptions& options, ComplexChainSubtable& table);

@@ -479,9 +479,10 @@ class DFA {
   std::map<std::uint16_t, std::uint16_t> glyphToClass;
 };
 
-struct FSMSubtable : Subtable {
+// Historical standalone VMF named tables use their original type 20 encoding.
+struct StandaloneFSMSubtable : Subtable {
  public:
-  FSMSubtable(Lookup* lookup) : Subtable{lookup} {}
+  StandaloneFSMSubtable(Lookup* lookup) : Subtable{lookup} {}
 
   digitalkhatt::ByteBuffer getOpenTypeTable(bool extended) override;
 

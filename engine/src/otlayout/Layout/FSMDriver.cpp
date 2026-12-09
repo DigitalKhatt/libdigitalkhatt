@@ -31,7 +31,7 @@ FSMDriver::FSMDriver(OtLayout& layout) : layout{ layout } {
   actions.insert({ "action2",action2 });
 }
 
-void FSMDriver::executeFSM(FSMSubtable& table, OT::hb_ot_apply_context_t* context) {
+void FSMDriver::executeFSM(StandaloneFSMSubtable& table, OT::hb_ot_apply_context_t* context) {
 
   auto buffer = context->buffer;
 

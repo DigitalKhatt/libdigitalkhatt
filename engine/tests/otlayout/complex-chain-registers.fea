@@ -1,5 +1,16 @@
 include(complex-chain.fea);
 
+# The backlink test also serializes these three passes with different formats.
+feature mixd {
+  lookup mixed.formats {
+    feature mixd;
+    lookup finish { sub heh.medi by heh.fina; } finish;
+    complex { heh.isol lookup change ^; };
+    complex { heh.init lookup second ^; };
+    complex { heh.medi lookup finish ^; };
+  } mixed.formats;
+} mixd;
+
 lookup register.second { sub behshape.medi by heh.init; } register.second;
 
 feature rlog {

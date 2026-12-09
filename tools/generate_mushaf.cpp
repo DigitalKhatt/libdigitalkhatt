@@ -258,6 +258,7 @@ void usage() {
       "  --pages A[-B]              Inclusive range; default all corpus pages\n"
       "  --summary-limit N          Legacy alias for --report-limit\n"
       "  --database PATH           Quran SQLite database\n"
+      "  --complex-format 1|2|3    Complex GSUB subtable format (default: 2)\n"
       "  --features PATH           Font feature file (default features.fea)\n"
       "  --resources DIR           MetaPost resource directory\n"
       "  --pdf-resources DIR       Bundled fonts and images for PDF output\n"
@@ -362,6 +363,7 @@ int main(int argc,char** argv) {
       else if (arg=="--report-waqf-bounds") options.xpbd.toggles.reportWaqfBounds=true;
       else if (arg=="--no-report-waqf-bounds") options.xpbd.toggles.reportWaqfBounds=false;
       else if (arg=="--database") options.database=value();
+      else if (arg=="--complex-format") options.complexFormat=unsigned(feayy::complex_chain::parseOutputFormat(value()));
       else if (arg=="--features") options.features=value();
       else if (arg=="--resources") options.resources=value();
       else if (arg=="--pdf-resources") options.pdfResources=value();
@@ -478,6 +480,7 @@ int main(int argc,char** argv) {
     OtLayout layout(&font,true,true); layout.useNormAxisValues=false;
     if (options.pageLayout) layout.setPageLayout(*options.pageLayout);
     else layout.setInterLineSpacing(options.lineSpacing);
+    layout.complexChainFormat=feayy::complex_chain::checkedOutputFormat(options.complexFormat);
     for (const auto& name:options.disabledLookups) layout.setLookupDisabled(name,true);
     layout.loadLookupFile(options.features);
     const auto engine=parseJustifier(options.justifier);

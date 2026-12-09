@@ -378,6 +378,8 @@ if(NOT EMSCRIPTEN)
       add_dependencies(digitalkhatt_test_complex_chain madina_font)
       add_test(NAME digitalkhatt.complex_chain COMMAND digitalkhatt_test_complex_chain
         "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain-registers.fea")
+      add_test(NAME digitalkhatt.complex_chain.backlinks COMMAND digitalkhatt_test_complex_chain
+        "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain-registers.fea" backlinks)
       foreach(mode eager lookahead selective)
         add_test(NAME digitalkhatt.complex_chain.${mode} COMMAND digitalkhatt_test_complex_chain
           "${CMAKE_SOURCE_DIR}/madinafont/madina.mp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/otlayout/complex-chain.fea" ${mode})
