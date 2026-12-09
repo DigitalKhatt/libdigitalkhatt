@@ -40,26 +40,59 @@ the following `lookup expa.kashida;` runs again on the updated glyphs.
 
 ### How a GSUB step gathers candidates
 
-This rule from `expa.kashida` uses a regular expression over shaped
-glyphs to select a medial–final join. The compiler encodes the `complex`
-block in GSUB using the proposed complex contextual chaining format. JTST
-holds the enclosing lookup’s index.
-[Complex contextual chaining proposal](https://github.com/OpenType/opentype-layout/blob/master/proposals/complex_contextual.md)
+Madina’s JTST stretch schedule refers to the GSUB lookup `expa.kashida` by
+index. The lookup uses `IgnoreMarks`. Its `complex` block preserves all
+[15 rules][madina-kashida-rules] from the published `table(sub)` pass in
+source order. The excerpt shows two of them. The first selects a medial–final
+join. The second selects the last eligible medial–medial join in its match
+and requires a later final glyph to confirm it.
+
+[madina-kashida-rules]: https://github.com/DigitalKhatt/madinafont/blob/3608c43da2bef6984c41fad43f5fcda6af5e8ef9/features.fea#L3231-L3253
 
 ```fea
 complex {
   [/init/] /\.medi/ * @mediexpaleft lookup expa.kashida.left.1
                       @finaexpa3    lookup expa.kashida.right.0.5 ^;
+  [/init/] /\.medi/ * @mediexpaleft lookup expa.kashida.left.1
+                      @mediexparight6 lookup expa.kashida.right.1
+                      /\.medi/ * /[.]fina/ ^;
 };
 ```
 
-After an initial glyph, `/\.medi/ *` matches zero or more medial forms.
-Each `lookup` acts on the preceding glyph, and `^` resumes the search after
-the final glyph. The nested `sub callback … expfactors …` rules use private
-GSUB SingleSubst format 10 to record each glyph’s position, proposed
-replacement and extension limits (`minLeft maxLeft minRight maxRight`).
-Here the medial glyph can extend by up to 1 on its left and the final glyph
-by up to 0.5 on its right. [Format 10 writer](../../src/otlayout/Layout/Subtable.cpp#L676)
+After an initial glyph, `/\.medi/ *` consumes zero or more medial forms.
+Each `lookup` targets the preceding eligible glyph, so a mark may intervene
+between the two targets. Both rules place `^` on the final glyph so the next
+search starts at the first eligible glyph after the matched subword. In the
+medial–final rule, the last lookup already targets the final. Without `^`,
+the medial–medial rule would resume just after the glyph matched by
+`@mediexparight6`, inside the same subword.
+
+By default, the compiler emits one tagged deterministic finite automaton
+(TDFA) with registers for the block. DigitalKhatt stores it as
+`ComplexChainLookup2` (private GSUB type 21, format 2).
+From each start, the longest match wins. If several rules reach
+the same endpoint, the earliest in source order wins. The matcher saves the
+target positions and runs the winning calls in order after the match is
+known. For example, on `behshape.init sad.medi meem.medi dal.fina`, both
+rules reach `dal.fina`. The medial–final rule wins and calls `expa.kashida.left.1`
+on `meem.medi`, then `expa.kashida.right.0.5` on `dal.fina`.
+[Register compiler](../../src/otlayout/FeaParser/ComplexChainTDFA.cpp#L169) · [HarfBuzz matcher](https://github.com/DigitalKhatt/harfbuzz/blob/3757aec460371c8f3afb610cbb4101bf78be8f20/src/hb-ot-layout-complex-registers.cc#L114) · [TDFA background](https://en.wikipedia.org/wiki/Tagged_Deterministic_Finite_Automaton)
+
+Each covered `sub callback` uses private GSUB `SingleSubst` format 10.
+The JTST collector appends the glyph’s buffer position, source glyph and
+cluster, proposed substitute, and four tatweel limits
+(`minLeft maxLeft minRight maxRight`). In feature-file units, the first
+target allows up to 1 on its left. The second allows up to 0.5 on its right
+in the medial–final rule, or 1 in the medial–medial rule. These callbacks
+have no grouping markers, so the fitter considers the two records separately.
+Madina’s `expa.*` font callback returns false after collection, leaving the
+fitter to apply the accepted changes.
+[Format 10 writer](../../src/otlayout/Layout/Subtable.cpp#L676) · [Format 10 callback](https://github.com/DigitalKhatt/harfbuzz/blob/3757aec460371c8f3afb610cbb4101bf78be8f20/src/OT/Layout/GSUB/SingleSubstFormat10.hh#L78) · [JTST collector](https://github.com/DigitalKhatt/harfbuzz/blob/3757aec460371c8f3afb610cbb4101bf78be8f20/src/hb-ot-shape-justify.cc#L68)
+
+With `--complex-format 1`, the compiler can encode this same Madina block in
+the original OpenType draft using chain actions and restarts. It reports a
+compile-time error for blocks it cannot encode in that format.
+[Format 1 compiler](../../src/otlayout/FeaParser/ComplexChainDraft.cpp#L388) · [OpenType draft](https://github.com/OpenType/opentype-layout/blob/68cd7a85ab4831bae2a2d36bc6389cb1a30eb729/proposals/complex_contextual.md#chainaction)
 
 ## How the shaper fits a line
 
@@ -85,7 +118,7 @@ a neighbour’s advance.
 - If a gap remains, the fitter checks every **recorded candidate** in order,
   even if an early one fills the gap. It accepts each glyph or linked sequence
   whose required change fits, then applies the same fraction of each accepted
-  candidate’s optional stretch or shrink. At half stretch, the rule above
+  candidate’s optional stretch or shrink. At half stretch, the medial–final rule
   adds 0.5 on the medial glyph’s left and 0.25 on the final glyph’s right.
   [TUGboat, Algorithm 2](https://www.tug.org/TUGboat/tb42-3/tb132anane-variable.pdf#page=6)
 
@@ -103,14 +136,43 @@ DigitalKhatt’s feature-based justifier tries character variants one word at
 a time, reshaping each word in context and measuring the change in line width.
 [Word-by-word feature trials](feature-based.md#how-the-line-accepts-a-change)
 
+## Madina justification examples
+
+The two words below were each shaped as a one-word line with the live Madina
+font and its full `table(just)` schedule. The natural width is the sum of the
+positioned glyph advances, in font units (1,000 per em). The stretch target
+adds 732 units to each word, about half its natural width. The shrink target
+removes 120 units. `hb_shape_justify` reached all four targets. Each row
+uses one scale. Teal marks the letters whose advances changed.
+
+![Natural, stretched and shrunk forms of نَعْبُدُ and يَسْمَعُ at the same scale.](jtst-word-widths.svg)
+
+- **نَعْبُدُ** stretches from **1,448** to **2,180** units. Across four
+  `expa.kashida` steps, the medial–final rule lengthens the beh–dal join.
+  The beh takes the `behshape.medi.expa` form and gains 488 units in total.
+  The dal gains 244.
+  To shrink the word to **1,328**, `expa.shrink` takes 40 units each from
+  the initial noon, medial ain and medial beh.
+- **يَسْمَعُ** stretches from **1,577** to **2,309** units in three
+  `expa.kashida` steps. The medial–medial rule adds 366 units on the left
+  of seen and 366 on the right of meem. To shrink the word to **1,457**,
+  `expa.shrink` reduces both advances by 60.
+
+On the complete line **ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ۝٢**, a **2,600-unit**
+stretch takes the width from **7,393** to **9,993**. Three words absorb the
+increase. **ٱلْحَمْدُ** gains 917 units, **رَبِّ** gains 258 and **ٱلْعَٰلَمِينَ**
+gains 1,425. The first word uses the decomposed lam–hah forms, and the
+fourth takes a wider final noon. All four spaces keep their 100-unit
+advances. Both renderings share the same scale and right edge.
+
+![The Madina line at 7,393 and 9,993 units, with the changed letters highlighted in three words.](jtst-line-widths.svg)
+
 ## Binary format
 
 The compiler resolves lookup names to indices for the live font and for
 CFF2 fonts exported with `digitalkhatt_generate_opentype --extended`.
 JTST 1.0 uses big-endian integers. Fields are listed in storage order, and
-each `Offset16` is an unsigned 16-bit byte offset. OpenType `JSTF` and Apple
-AAT `just` have their own formats.
-[OpenType JSTF](https://learn.microsoft.com/en-us/typography/opentype/spec/jstf) · [AAT just](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6just.html)
+each `Offset16` is an unsigned 16-bit byte offset.
 
 ### JTST header
 
