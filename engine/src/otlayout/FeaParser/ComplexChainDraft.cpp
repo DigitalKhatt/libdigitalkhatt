@@ -383,40 +383,58 @@ void finishAtSpanEnd(ComplexChainSubtable& table, unsigned classes) {
     n.ClassNode.push_back({ClassNode::DefaultClass, sink});
   nodes.push_back({0, {}, {{ClassNode::DefaultClass, sink}}});
 }
+
+void lowerPatterns(const std::vector<TaggedRule>& rules, unsigned classes,
+                   const CompilerOptions& options, ComplexChainSubtable& table) {
+  std::vector<Pattern> patterns;
+  for (const auto& rule : rules) for (auto& branch : independentBranches(rule)) {
+    if (patterns.size() == 255) throw std::runtime_error("format 1 exceeds 255 chain IDs");
+    patterns.push_back(draftPattern(std::move(branch), patterns.size() + 1));
+  }
+  Lowering lowering{unsigned(patterns.size()) + 1, replayFrame(patterns), options, patterns};
+  for (const auto& pattern : patterns) lowering.lower(pattern);
+  lowering.finish();
+  determinize(lowering.patterns, classes, lowering.nextChain, lowering.guardedAnchors, table);
+  // A framed scan cannot cross another source start before its disjoint
+  // closing glyph. Its interior holds no ordinary match that recovery could
+  // skip. Unframed scans may pass arbitrarily many other source starts.
+  if (!lowering.frame) {
+    auto extent = maximumRead(table.ChainNode, [](const ChainNode& node, auto visit) {
+      for (const auto& e : node.ClassNode) visit(e.chainNode);
+    });
+    if (table.backupNode.size() == 1 && extent && *extent <= 253)
+      table.maxLoop = std::max(8u, *extent + 2);
+    else {
+      if (std::any_of(rules.begin(), rules.end(), mayChangeAheadOfResume))
+        throw std::runtime_error("format 1 cannot prove progress when a lookup follows the final caret");
+      finishAtSpanEnd(table, classes);
+    }
+  }
+}
 } // namespace
 
 void compileDraft(const Machine& machine, const std::vector<TaggedRule>& rules, unsigned classes,
                   const CompilerOptions& options, ComplexChainSubtable& table) {
   if (machine.entry.size() > 256) throw std::runtime_error("format 1 backtrack exceeds 255 eligible glyphs");
-  // Calls and carets in an explicit backtrack can put an ordinary resume
-  // before its own start. Neither of the forward-progress proofs applies.
-  for (const auto& rule : rules) for (unsigned p = 0; p < rule.backup; ++p)
-    for (const auto& e : rule.positions[p].edges) if (!e.calls.empty())
+  // A bounded scan may call a lookup in backtrack when its final caret
+  // always resumes after input. Replaying a backtrack action needs a
+  // separate progress proof.
+  bool actsInBacktrack = false;
+  for (const auto& rule : rules) {
+    auto back = std::span(rule.positions).first(rule.backup);
+    if (std::ranges::none_of(back, [](const TaggedPosition& p) {
+          return std::ranges::any_of(p.edges, [](const TaggedEdge& e) { return !e.calls.empty(); });
+        })) continue;
+    if (!rule.endsWithCaret())
       throw std::runtime_error("format 1 cannot prove progress for an action in backtrack");
+    actsInBacktrack = true;
+  }
   if (!lowerFinite(machine, table)) {
-    std::vector<Pattern> patterns;
-    for (const auto& rule : rules) for (auto& branch : independentBranches(rule)) {
-      if (patterns.size() == 255) throw std::runtime_error("format 1 exceeds 255 chain IDs");
-      patterns.push_back(draftPattern(std::move(branch), patterns.size() + 1));
-    }
-    Lowering lowering{unsigned(patterns.size()) + 1, replayFrame(patterns), options, patterns};
-    for (const auto& pattern : patterns) lowering.lower(pattern);
-    lowering.finish();
-    determinize(lowering.patterns, classes, lowering.nextChain, lowering.guardedAnchors, table);
-    // A framed scan cannot cross another source start before its disjoint
-    // closing glyph. Its interior holds no ordinary match that recovery could
-    // skip. Unframed scans may pass arbitrarily many other source starts.
-    if (!lowering.frame) {
-      auto extent = maximumRead(table.ChainNode, [](const ChainNode& node, auto visit) {
-        for (const auto& e : node.ClassNode) visit(e.chainNode);
-      });
-      if (table.backupNode.size() == 1 && extent && *extent <= 253)
-        table.maxLoop = std::max(8u, *extent + 2);
-      else {
-        if (std::any_of(rules.begin(), rules.end(), mayChangeAheadOfResume))
-          throw std::runtime_error("format 1 cannot prove progress when a lookup follows the final caret");
-        finishAtSpanEnd(table, classes);
-      }
+    if (actsInBacktrack) throw std::runtime_error("format 1 cannot prove progress for an action in backtrack");
+    try {
+      lowerPatterns(rules, classes, options, table);
+    } catch (const std::runtime_error&) {
+      if (!lowerPrefixRestarts(machine, rules, table)) throw;
     }
   }
   minimize(table);

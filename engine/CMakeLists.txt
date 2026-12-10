@@ -272,6 +272,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/FeaParser/ComplexChainReplay.cpp
   src/otlayout/FeaParser/ComplexChainRegisters.cpp
   src/otlayout/FeaParser/ComplexChainDraft.cpp
+  src/otlayout/FeaParser/ComplexChainPrefix.cpp
   src/otlayout/FeaParser/ComplexChainTDFA.cpp
   ${BISON_OtLayoutFeaParser_OUTPUTS}
   ${FLEX_OtLayoutFeaScanner_OUTPUTS}

@@ -1,0 +1,14 @@
+include(complex-chain-prefix.fea);
+
+# Starting a fresh match at B would pick the first rule. B inside A B
+# belongs to the second rule and must receive t5.
+feature ppri {
+  lookup prefix.priority {
+    feature ppri;
+    complex {
+      @prefix_b lookup prefix.t1 @prefix_b* ^;
+      (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
+      (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b* ^;
+    };
+  } prefix.priority;
+} ppri;

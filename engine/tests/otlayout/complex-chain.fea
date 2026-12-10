@@ -267,3 +267,21 @@ feature prgs {
     };
   } resume.after.beh;
 } prgs;
+
+include(complex-chain-prefix.fea);
+
+lookup prefix.mark { sub heh.medi by fatha; } prefix.mark;
+lookup prefix.finish {
+  sub waw.isol by heh.isol;
+  sub heh.isol by heh.medi;
+} prefix.finish;
+feature pmut {
+  lookup prefix.changes {
+    feature pmut;
+    lookupflag IgnoreMarks;
+    complex {
+      (lookup second heh.isol lookup change)* lookup second
+      (heh.isol | lookup prefix.mark waw.isol) lookup prefix.finish waw.isol* ^;
+    };
+  } prefix.changes;
+} pmut;

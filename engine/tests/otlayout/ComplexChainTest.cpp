@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> font(hb_font_create_sub_font(parent.get()), hb_font_destroy);
     auto* funcs = hb_font_funcs_create();
     hb_font_funcs_set_nominal_glyph_func(funcs, nominal, nullptr, nullptr);
-    if (!draft) hb_font_funcs_set_substitution_func(funcs, recordCall, &observed, nullptr);
+    hb_font_funcs_set_substitution_func(funcs, recordCall, &observed, nullptr);
     hb_font_set_funcs(font.get(), funcs, nullptr, nullptr);
     hb_font_funcs_destroy(funcs);
 
@@ -320,6 +320,34 @@ int main(int argc, char** argv) {
     const char *mark = "fatha", *i = "behshape.init", *b = "behshape.medi", *x = "behshape.medi.expa";
     const char *m = "meem.medi", *f = "meem.fina";
     auto test = [&](const char* tag, Names in, Names out) { check(layout, font.get(), tag, in, out); };
+    auto checkPrefix = [&](const char* feature, const std::vector<const char*>& in, LookupCalls expected) {
+      observed.clear();
+      shape(layout, font.get(), feature, in);
+      for (auto& [tag, pos] : expected)
+        tag = layout.gsublookupsIndexByName.at("prefix.t" + std::to_string(tag));
+      if (observed != expected) throw std::runtime_error(std::string(feature) + " called the wrong boundary tags");
+    };
+    checkPrefix("wtdf", {a}, {{5,0}});
+    checkPrefix("wtdf", {a,a}, {{2,0},{3,0},{5,1}});
+    checkPrefix("wtdf", {a,a,w,w,w}, {{2,0},{1,0},{2,1},{3,1},{4,1},{5,2}});
+    checkPrefix("wtdf", {w,w,a}, {{5,0},{5,2}});
+    checkPrefix("wtdn", {a,a,w,w}, {{2,0},{1,0},{2,1},{3,1},{4,1},{5,2},{5,3}});
+    checkPrefix("wtdf[1:4]", {a,a,mark,w,w}, {{2,1},{3,1},{4,1},{5,3}});
+    checkPrefix("pbak", {w,mark,a}, {{4,0}});
+    checkPrefix("pbak[1:3]", {w,mark,a}, {});
+    std::vector<const char*> longPrefix(300, a);
+    longPrefix.push_back(w);
+    LookupCalls prefixCalls;
+    for (unsigned p = 0; p < 300; ++p) {
+      prefixCalls.emplace_back(2, p);
+      prefixCalls.emplace_back(p == 299 ? 3 : 1, p);
+    }
+    prefixCalls.emplace_back(4, 299);
+    prefixCalls.emplace_back(5, 300);
+    checkPrefix("wtdf", longPrefix, std::move(prefixCalls));
+    test("pmut", {h,mark,h,w,w}, {twice,mark,mark,h,w});
+    test("pmut[1:3]", {h,h,w,w}, {h,mark,h,w});
+    test("pmut", {w,w}, {h,w});
     test("wrep[1:3]", {b,m,f}, {b,m,f});
     test("wrep[2:5]", {i,b,m,b,f}, {i,b,m,b,f});
     test("wrep[1:6]", {h,i,b,m,b,f,h}, {h,i,changed,m,b,f,h});
@@ -790,6 +818,7 @@ int main(int argc, char** argv) {
     rejects("complex-chain-unbounded.fea", "backtrack must have a finite maximum");
     rejects("complex-chain-length-change.fea", "require a single or alternate substitution");
     if (draft) {
+      rejects("complex-chain-prefix-priority.fea", "cannot prove a fresh start preserves the remaining calls");
       rejects("complex-chain-no-fresh-start.fea", "no fresh start preserves the winning lookup target");
       rejects("complex-chain-unsafe-resume.fea", "no fresh start preserves the winning lookup target");
       rejects("complex-chain-registers.fea", "format 1 cannot encode this repeated lookup history");

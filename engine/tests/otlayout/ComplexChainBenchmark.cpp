@@ -56,6 +56,12 @@ int main(int argc, char** argv) {
     // Metafont initialization and this reference export are outside the timer.
     if (!layout.toOpenType->GenerateFile(out / "reference.otf", features.string()))
       throw std::runtime_error("Cannot export reference font");
+    {
+      std::ofstream names(out / "lookup-names.txt");
+      for (const auto& [name, index] : layout.gsublookupsIndexByName)
+        names << index << ' ' << name << '\n';
+      if (!names) throw std::runtime_error("Cannot write GSUB lookup names");
+    }
     auto* lookup = layout.lookups.at(layout.lookupsIndexByName.at(argv[3]));
     feayy::FeaContext context(&layout);
     feayy::Driver driver(context);

@@ -1,0 +1,39 @@
+@prefix_a = [alef.isol];
+@prefix_b = [waw.isol];
+@prefix_glyphs = [@prefix_a @prefix_b];
+
+lookup prefix.t1 { sub callback @prefix_glyphs expfactors 0 0 0 0; } prefix.t1;
+lookup prefix.t2 { sub callback @prefix_glyphs expfactors 0 0 0 0; } prefix.t2;
+lookup prefix.t3 { sub callback @prefix_glyphs expfactors 0 0 0 0; } prefix.t3;
+lookup prefix.t4 { sub callback @prefix_glyphs expfactors 0 0 0 0; } prefix.t4;
+lookup prefix.t5 { sub callback @prefix_glyphs expfactors 0 0 0 0; } prefix.t5;
+
+# (1a2)*3(a|4b)5b*
+feature wtdf {
+  lookup prefix.tags {
+    feature wtdf;
+    lookupflag IgnoreMarks;
+    complex {
+      (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
+      (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b* ^;
+    };
+  } prefix.tags;
+} wtdf;
+
+feature wtdn {
+  lookup prefix.implicit {
+    feature wtdn;
+    complex {
+      (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
+      (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b*;
+    };
+  } prefix.implicit;
+} wtdn;
+
+feature pbak {
+  lookup prefix.backtrack {
+    feature pbak;
+    lookupflag IgnoreMarks;
+    complex { @prefix_b $ lookup prefix.t4 @prefix_a ^; };
+  } prefix.backtrack;
+} pbak;

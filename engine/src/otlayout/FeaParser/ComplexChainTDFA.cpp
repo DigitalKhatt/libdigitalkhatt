@@ -6,6 +6,13 @@
 #include <tuple>
 
 namespace feayy::complex_chain {
+bool TaggedRule::endsWithCaret() const {
+  for (const auto& pos : positions) for (const auto& e : pos.edges)
+    if (e.next == end() && std::find(e.calls.begin(), e.calls.end(), ChainAction::Restart) == e.calls.end())
+      return false;
+  return true;
+}
+
 namespace {
 // A rule needs an unbounded log only when a cycle can invoke a lookup.
 // A bounded output list keeps one scalar position per distinct origin.

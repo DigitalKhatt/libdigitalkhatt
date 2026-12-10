@@ -196,7 +196,10 @@ TaggedRule taggedRule(const SourceRule& rule, const Alphabet& alphabet) {
   }
   index.back() = result.end();
   for (const auto& [p, actions] : successors(code, index, 0)) {
-    if (!actions.empty()) throw std::runtime_error("a lookup or caret needs a preceding glyph");
+    // A lookup at the initial boundary has no glyph to call. The same
+    // tag reached from a consuming position (including a loop) is retained below.
+    if (std::find(actions.begin(), actions.end(), ChainAction::Restart) != actions.end())
+      throw std::runtime_error("a caret needs a preceding glyph");
     result.entry.push_back(p);
   }
   for (size_t pc = 0; pc < code.size(); ++pc) if (code[pc].kind == Token::Glyph) {

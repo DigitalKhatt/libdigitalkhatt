@@ -18,6 +18,7 @@ struct TaggedRule {
   Positions entry;
   std::vector<TaggedPosition> positions;
   int end() const { return int(positions.size()); }
+  bool endsWithCaret() const;
 };
 
 // A draft restart encodes the last write to one observed position. Compile that
@@ -31,6 +32,7 @@ Machine compileRegisters(const std::vector<TaggedRule>& rules, unsigned classes,
                          std::optional<Capture> capture = {});
 digitalkhatt::opentype::BacklinkMachine compileBacklinks(const std::vector<TaggedRule>& rules, unsigned classes);
 void coalescePositions(Machine& machine);
+bool lowerPrefixRestarts(const Machine& machine, const std::vector<TaggedRule>& rules, ComplexChainSubtable& table);
 void compileDraft(const Machine& machine, const std::vector<TaggedRule>& rules, unsigned classes,
                   const CompilerOptions& options, ComplexChainSubtable& table);
 }
