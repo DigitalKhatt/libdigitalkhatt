@@ -50,7 +50,7 @@ and requires a later final glyph to confirm it.
 [madina-kashida-rules]: https://github.com/DigitalKhatt/madinafont/blob/a4c02c9cc47ed4232099095aa37719ad5816ce2b/features.fea#L3228-L3253
 
 ```fea
-complex {
+sub complex {
   [/init/] /\.medi/ * @mediexpaleft lookup expa.kashida.left.1
                       @finaexpa3    lookup expa.kashida.right.0.5 ^;
   [/init/] /\.medi/ * @mediexpaleft lookup expa.kashida.left.1

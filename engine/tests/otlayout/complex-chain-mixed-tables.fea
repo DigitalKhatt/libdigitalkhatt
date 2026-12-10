@@ -3,6 +3,6 @@ lookup pos.one { pos alef.isol <10 0 0 0>; } pos.one;
 feature mixd {
   lookup mixed.tables {
     feature mixd;
-    complex { alef.isol lookup sub.one lookup pos.one ^; };
+    sub complex { alef.isol lookup sub.one lookup pos.one ^; };
   } mixed.tables;
 } mixd;

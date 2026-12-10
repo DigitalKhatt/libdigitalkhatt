@@ -5,9 +5,9 @@ feature mixd {
   lookup mixed.formats {
     feature mixd;
     lookup finish { sub heh.medi by heh.fina; } finish;
-    complex { heh.isol lookup change ^; };
-    complex { heh.init lookup second ^; };
-    complex { heh.medi lookup finish ^; };
+    sub complex { heh.isol lookup change ^; };
+    sub complex { heh.init lookup second ^; };
+    sub complex { heh.medi lookup finish ^; };
   } mixed.formats;
 } mixd;
 
@@ -16,7 +16,7 @@ lookup register.second { sub behshape.medi by heh.init; } register.second;
 feature rlog {
   lookup repeated.choices {
     feature rlog;
-    complex {
+    sub complex {
       (behshape.medi lookup markbeh meem.medi* waw.isol |
        behshape.medi lookup register.second meem.medi* alef.isol)+
       heh.isol* meem.fina ^;
@@ -28,7 +28,7 @@ feature rlog {
 feature ramb {
   lookup ambiguous.resume {
     feature ramb;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
       alef.isol behshape.medi lookup change;
@@ -39,7 +39,7 @@ feature ramb {
 feature rfst {
   lookup no.replay {
     feature rfst;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina;
     };
@@ -49,7 +49,7 @@ feature rfst {
 feature rsnp {
   lookup last.acceptance {
     feature rsnp;
-    complex {
+    sub complex {
       (behshape.medi lookup markbeh meem.medi* waw.isol |
        behshape.medi lookup register.second meem.medi* alef.isol)+ ^;
     };
@@ -59,7 +59,7 @@ feature rsnp {
 feature rdst {
   lookup distant.sites {
     feature rdst;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         meem.medi+ behshape.medi lookup register.second meem.medi* meem.fina ^;
     };
@@ -69,7 +69,7 @@ feature rdst {
 feature rbak {
   lookup wide.backup {
     feature rbak;
-    complex { alef.isol{256} $ heh.isol lookup change ^; };
+    sub complex { alef.isol{256} $ heh.isol lookup change ^; };
   } wide.backup;
 } rbak;
 
@@ -90,7 +90,7 @@ lookup observe.second {
 feature rshr {
   lookup sometimes.same.position {
     feature rshr;
-    complex {
+    sub complex {
       (waw.isol behshape.medi lookup observe.first lookup observe.second |
        behshape.medi lookup observe.first meem.medi lookup observe.second) heh.isol;
     };
@@ -101,7 +101,7 @@ feature rshr {
 feature rspr {
   lookup sparse.positions {
     feature rspr;
-    complex {
+    sub complex {
       behshape.medi lookup observe.first;
       meem.medi lookup observe.second;
     };
@@ -112,7 +112,7 @@ feature rord {
   lookup observe.histories {
     feature rord;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init (behshape.medi lookup observe.first lookup observe.second)+ meem.fina ^;
       behshape.init (behshape.medi lookup observe.first lookup observe.second waw.isol |
                      behshape.medi lookup observe.second alef.isol)+ ^;
@@ -126,7 +126,7 @@ feature rord {
 feature rprg {
   lookup observe.progress {
     feature rprg;
-    complex {
+    sub complex {
       alef.isol behshape.medi lookup observe.first meem.medi heh.isol* meem.fina;
       heh.isol lookup observe.second;
     };
@@ -136,7 +136,7 @@ feature rprg {
 feature rcrt {
   lookup observe.carets {
     feature rcrt;
-    complex {
+    sub complex {
       behshape.init (behshape.medi ^ | waw.isol)+ meem.medi lookup observe.second heh.isol* meem.fina;
       behshape.medi lookup observe.first;
       waw.isol lookup observe.second;
@@ -148,7 +148,7 @@ feature rcrt {
 feature rbwd {
   lookup changing.rewind {
     feature rbwd;
-    complex {
+    sub complex {
       alef.isol ^ meem.medi $ behshape.medi lookup observe.first lookup markbeh;
       meem.medi lookup observe.second;
     };
@@ -158,7 +158,7 @@ feature rbwd {
 feature rlop {
   lookup unchanged.rewind {
     feature rlop;
-    complex {
+    sub complex {
       alef.isol ^ meem.medi $ behshape.medi;
       heh.isol lookup observe.second;
     };

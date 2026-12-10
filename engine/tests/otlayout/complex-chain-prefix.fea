@@ -13,7 +13,7 @@ feature wtdf {
   lookup prefix.tags {
     feature wtdf;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
       (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b* ^;
     };
@@ -23,7 +23,7 @@ feature wtdf {
 feature wtdn {
   lookup prefix.implicit {
     feature wtdn;
-    complex {
+    sub complex {
       (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
       (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b*;
     };
@@ -34,6 +34,6 @@ feature pbak {
   lookup prefix.backtrack {
     feature pbak;
     lookupflag IgnoreMarks;
-    complex { @prefix_b $ lookup prefix.t4 @prefix_a ^; };
+    sub complex { @prefix_b $ lookup prefix.t4 @prefix_a ^; };
   } prefix.backtrack;
 } pbak;

@@ -5,7 +5,7 @@ lookup unframed.mark {
 feature ufrm {
   lookup unframed {
     feature ufrm;
-    complex {
+    sub complex {
       [behshape.medi meem.medi]* behshape.medi lookup unframed.mark
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
     };

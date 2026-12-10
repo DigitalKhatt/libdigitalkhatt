@@ -2,7 +2,7 @@ lookup markbeh { sub behshape.medi by behshape.medi.expa; } markbeh;
 feature ctxt {
   lookup no.fresh.start {
     feature ctxt;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina;
     };

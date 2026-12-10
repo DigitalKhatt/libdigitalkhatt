@@ -97,10 +97,13 @@ namespace feayy {
 
   void LookupDefinitionVisitor::accept(TableDefinition& tableDefinition) {
 
-    if (tableDefinition.name == "complex" && lookup) {
-      if (lookup->type != Lookup::none && lookup->type != Lookup::complexChain)
+    if (tableDefinition.complexTable != TableDefinition::ComplexTable::None && lookup) {
+      const auto type = tableDefinition.complexTable == TableDefinition::ComplexTable::GSUB
+                          ? Lookup::Type{Lookup::complexChain}
+                          : Lookup::Type{Lookup::complexPosition};
+      if (lookup->type != Lookup::none && lookup->type != type)
         throw std::runtime_error(lookup->name + ": cannot mix complex chaining with another lookup type");
-      lookup->type = Lookup::complexChain;
+      lookup->type = type;
       auto subtable = std::make_unique<ComplexChainSubtable>(lookup);
       subtable->name = lookup->name;
       tableDefinition.complexPass().compileComplexChain(*otlayout, *subtable);

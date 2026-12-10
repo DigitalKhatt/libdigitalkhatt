@@ -110,11 +110,16 @@ namespace feayy {
   class TableDefinition : public LookupStatement {
       friend class LookupDefinitionVisitor;
   public:
+      enum class ComplexTable { None, GSUB, GPOS };
+
       TableDefinition(std::string name)
           : name{ name }
       {}
 
-
+      TableDefinition(ComplexTable table, Pass&& pass)
+          : name{"complex"}, complexTable{table} {
+        updatePass(std::move(pass));
+      }
 
       void updatePass(Pass&& pass) {
         if (pass.number() < 0) throw std::runtime_error("invalid pass number");
@@ -129,7 +134,7 @@ namespace feayy {
       std::string name;
 
   protected:
-
+      ComplexTable complexTable = ComplexTable::None;
       std::vector<Pass> passes;
   };
 

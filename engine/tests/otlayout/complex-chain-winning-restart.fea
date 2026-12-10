@@ -12,7 +12,7 @@ feature wrep {
   lookup winning.restart {
     feature wrep;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init @winning.medials* behshape.medi lookup winning.earlier
         @winning.medials* meem.medi @winning.medials* meem.fina ^;
       ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+

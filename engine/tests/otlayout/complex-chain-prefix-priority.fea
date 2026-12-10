@@ -5,7 +5,7 @@ include(complex-chain-prefix.fea);
 feature ppri {
   lookup prefix.priority {
     feature ppri;
-    complex {
+    sub complex {
       @prefix_b lookup prefix.t1 @prefix_b* ^;
       (lookup prefix.t1 @prefix_a lookup prefix.t2)* lookup prefix.t3
       (@prefix_a | lookup prefix.t4 @prefix_b) lookup prefix.t5 @prefix_b* ^;

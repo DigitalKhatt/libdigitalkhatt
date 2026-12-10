@@ -14,7 +14,7 @@ feature bkcm {
   lookup optional.backup {
     feature bkcm;
     lookupflag IgnoreMarks;
-    complex { alef.isol? waw.isol $ heh.isol lookup change ^; };
+    sub complex { alef.isol? waw.isol $ heh.isol lookup change ^; };
   } optional.backup;
 } bkcm;
 
@@ -22,15 +22,15 @@ feature bkst {
   lookup strict.backup {
     feature bkst;
     lookupflag IgnoreMarks;
-    complex { alef.isol waw.isol $ heh.isol lookup change ^; };
+    sub complex { alef.isol waw.isol $ heh.isol lookup change ^; };
   } strict.backup;
 } bkst;
 
 feature twop {
   lookup two.passes {
     feature twop;
-    complex { heh.isol lookup change ^; };
-    complex { heh.init lookup second ^; };
+    sub complex { heh.isol lookup change ^; };
+    sub complex { heh.init lookup second ^; };
   } two.passes;
 } twop;
 
@@ -38,7 +38,7 @@ feature plst {
   lookup penultimate {
     feature plst;
     lookupflag IgnoreMarks;
-    complex { behshape.medi* behshape.medi lookup markbeh behshape.medi; };
+    sub complex { behshape.medi* behshape.medi lookup markbeh behshape.medi; };
   } penultimate;
 } plst;
 
@@ -46,7 +46,7 @@ feature intr {
   lookup interior {
     feature intr;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         behshape.medi lookup markbeh [behshape.medi meem.medi]* meem.fina ^;
     };
@@ -57,7 +57,7 @@ feature wind {
   lookup fixed.suffix {
     feature wind;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       [behshape.medi meem.medi]* behshape.medi lookup markbeh behshape.medi meem.medi ^;
       heh.isol lookup change ^;
     };
@@ -67,14 +67,14 @@ feature wind {
 feature uniq {
   lookup unique.site {
     feature uniq;
-    complex { behshape.init waw.isol meem.medi* behshape.medi lookup markbeh [behshape.medi meem.medi]* meem.fina; };
+    sub complex { behshape.init waw.isol meem.medi* behshape.medi lookup markbeh [behshape.medi meem.medi]* meem.fina; };
   } unique.site;
 } uniq;
 
 feature site {
   lookup separate.sites {
     feature site;
-    complex {
+    sub complex {
       heh.isol lookup change meem.medi* behshape.medi lookup markbeh meem.medi* meem.fina ^;
     };
   } separate.sites;
@@ -84,7 +84,7 @@ feature last {
   lookup repeated.site {
     feature last;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init waw.isol [behshape.medi meem.medi]* behshape.medi lookup markbeh
         [behshape.medi meem.medi]* meem.fina ^;
     };
@@ -94,7 +94,7 @@ feature last {
 feature prio {
   lookup priority {
     feature prio;
-    complex {
+    sub complex {
       heh.isol lookup change ^;
       heh.isol lookup other waw.isol ^;
       heh.isol lookup change waw.isol ^;
@@ -106,7 +106,7 @@ feature elig {
   lookup changed.eligibility {
     feature elig;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       heh.isol lookup make.mark ^;
       alef.isol $ waw.isol lookup change.waw ^;
     };
@@ -116,14 +116,14 @@ feature elig {
 feature ordr {
   lookup ordered.calls {
     feature ordr;
-    complex { heh.isol lookup change lookup second ^; };
+    sub complex { heh.isol lookup change lookup second ^; };
   } ordered.calls;
 } ordr;
 
 feature alts {
   lookup delayed.choice {
     feature alts;
-    complex { (heh.isol lookup change meem.medi* waw.isol |
+    sub complex { (heh.isol lookup change meem.medi* waw.isol |
                heh.isol lookup other meem.medi* alef.isol) ^; };
   } delayed.choice;
 } alts;
@@ -131,7 +131,7 @@ feature alts {
 feature hist {
   lookup maximum.backup {
     feature hist;
-    complex { alef.isol{255} $ heh.isol lookup change ^; };
+    sub complex { alef.isol{255} $ heh.isol lookup change ^; };
   } maximum.backup;
 } hist;
 
@@ -140,7 +140,7 @@ feature nest {
   lookup nested.groups {
     feature nest;
     lookupflag IgnoreMarks;
-    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+    sub complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
               behshape.medi lookup markbeh; };
   } nested.groups;
 } nest;
@@ -149,7 +149,7 @@ feature ntal {
   lookup nested.tail {
     feature ntal;
     lookupflag IgnoreMarks;
-    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+    sub complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
               behshape.medi lookup markbeh meem.medi* heh.isol; };
   } nested.tail;
 } ntal;
@@ -158,7 +158,7 @@ feature nwin {
   lookup tail.window {
     feature nwin;
     lookupflag IgnoreMarks;
-    complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
+    sub complex { ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
               behshape.medi lookup markbeh meem.medi lookup marktail meem.medi* heh.isol; };
   } tail.window;
 } nwin;
@@ -167,7 +167,7 @@ feature nres {
   lookup tail.priority {
     feature nres;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       alef.isol behshape.medi meem.fina meem.fina behshape.medi meem.fina meem.fina
         behshape.medi meem.medi* heh.isol lookup change;
       ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
@@ -182,7 +182,7 @@ feature nres {
 feature nctx {
   lookup competing.groups {
     feature nctx;
-    complex {
+    sub complex {
       ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
         behshape.medi lookup markbeh;
       behshape.medi meem.fina meem.fina behshape.medi heh.isol lookup change ^;
@@ -193,7 +193,7 @@ feature nctx {
 feature nbak {
   lookup groups.with.backtrack {
     feature nbak;
-    complex {
+    sub complex {
       (behshape.medi meem.fina meem.fina)+ behshape.medi lookup markbeh;
       alef.isol{12} $ heh.isol lookup change ^;
     };
@@ -203,7 +203,7 @@ feature nbak {
 feature ntag {
   lookup tagged.groups {
     feature ntag;
-    complex { ((alef.isol | meem.medi waw.isol?)* behshape.medi lookup markbeh
+    sub complex { ((alef.isol | meem.medi waw.isol?)* behshape.medi lookup markbeh
                 meem.fina meem.fina)+ heh.isol ^; };
   } tagged.groups;
 } ntag;
@@ -211,7 +211,7 @@ feature ntag {
 feature gext {
   lookup group.exit {
     feature gext;
-    complex { (alef.isol behshape.medi)+ lookup markbeh heh.isol ^; };
+    sub complex { (alef.isol behshape.medi)+ lookup markbeh heh.isol ^; };
   } group.exit;
 } gext;
 
@@ -230,7 +230,7 @@ feature went {
 feature wpri {
   lookup winning.priority {
     feature wpri;
-    complex {
+    sub complex {
       behshape.init behshape.medi meem.medi behshape.medi lookup winning.group meem.fina ^;
       behshape.init @winning.medials* behshape.medi lookup winning.earlier
         @winning.medials* meem.medi @winning.medials* meem.fina ^;
@@ -248,7 +248,7 @@ feature wnil {
   lookup winning.unchanged {
     feature wnil;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init @winning.medials* behshape.medi lookup winning.earlier
         @winning.medials* meem.medi @winning.medials* meem.fina ^;
       ((alef.isol* behshape.medi meem.medi*) waw.isol* meem.fina meem.fina)+
@@ -261,7 +261,7 @@ feature wnil {
 feature prgs {
   lookup resume.after.beh {
     feature prgs;
-    complex {
+    sub complex {
       alef.isol behshape.medi lookup markbeh meem.medi heh.isol* meem.fina;
       heh.isol lookup change;
     };
@@ -279,7 +279,7 @@ feature pmut {
   lookup prefix.changes {
     feature pmut;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       (lookup second heh.isol lookup change)* lookup second
       (heh.isol | lookup prefix.mark waw.isol) lookup prefix.finish waw.isol* ^;
     };

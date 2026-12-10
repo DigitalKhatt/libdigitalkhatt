@@ -3,7 +3,7 @@ lookup markalef { sub alef.isol by heh.medi; } markalef;
 feature ctxt {
   lookup unsafe.resume {
     feature ctxt;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup markbeh
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
       # markalef has no substitution for B. The implicit resume leaves B

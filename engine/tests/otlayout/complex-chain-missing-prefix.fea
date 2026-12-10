@@ -1,0 +1,6 @@
+feature pref {
+  lookup missing.prefix {
+    feature pref;
+    complex { alef.isol ^; };
+  } missing.prefix;
+} pref;

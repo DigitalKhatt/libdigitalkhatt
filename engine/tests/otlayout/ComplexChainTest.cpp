@@ -328,6 +328,7 @@ static void checkComplexPositioning(OtLayout& layout, const fs::path& features) 
     compare("pmcm", "pmot", {a,"fatha",w,a,"fatha"});
     compare("prcm", "prot", {w,a,a,a});
     if (!layout.gposlookupsIndexByName.contains("complex.position") ||
+        !layout.gposlookupsIndexByName.contains("position.caret") ||
         layout.gsublookupsIndexByName.contains("complex.position"))
       throw std::runtime_error("complex positioning index is in the wrong layout table");
   }
@@ -338,13 +339,18 @@ static void checkComplexPositioning(OtLayout& layout, const fs::path& features) 
       layout.gposlookupsIndexByName.contains("inner.complex"))
     throw std::runtime_error("standard GPOS retained an action on an omitted complex lookup");
   layout.setExtended(true);
-  try {
-    layout.loadLookupFile((features.parent_path()/"complex-chain-mixed-tables.fea").string());
-  } catch (const std::runtime_error& error) {
-    if (std::string_view(error.what()).find("cannot mix GSUB and GPOS") != std::string_view::npos) return;
-    throw;
-  }
-  throw std::runtime_error("mixed GSUB and GPOS actions accepted");
+  auto checkRejected = [&](const char* filename, std::string_view diagnostic) {
+    try {
+      layout.loadLookupFile((features.parent_path()/filename).string());
+    } catch (const std::runtime_error& error) {
+      if (std::string_view(error.what()).find(diagnostic) != std::string_view::npos) return;
+      throw;
+    }
+    throw std::runtime_error(std::string("invalid complex lookup accepted in ") + filename);
+  };
+  checkRejected("complex-chain-mixed-tables.fea", "requires a GSUB action lookup");
+  checkRejected("complex-chain-wrong-gpos-action.fea", "requires a GPOS action lookup");
+  checkRejected("complex-chain-missing-prefix.fea", "Error parsing feature file");
 }
 
 int main(int argc, char** argv) {

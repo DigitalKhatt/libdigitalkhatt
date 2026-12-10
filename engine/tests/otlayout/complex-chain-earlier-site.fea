@@ -2,7 +2,7 @@ lookup earlier.mark { sub behshape.medi by behshape.medi.expa; } earlier.mark;
 feature ctxt {
   lookup earlier.site {
     feature ctxt;
-    complex {
+    sub complex {
       behshape.init [behshape.medi meem.medi]* behshape.medi lookup earlier.mark
         [behshape.medi meem.medi]* meem.medi [behshape.medi meem.medi]* meem.fina ^;
     };
@@ -14,7 +14,7 @@ feature regn {
   lookup earlier.neutral {
     feature regn;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init @interior* behshape.medi lookup earlier.mark
         @interior* meem.medi @interior* meem.fina ^;
     };
@@ -27,7 +27,7 @@ feature regp {
   lookup competing.replays {
     feature regp;
     lookupflag IgnoreMarks;
-    complex {
+    sub complex {
       behshape.init @interior* behshape.medi lookup earlier.mark
         behshape.medi lookup earlier.mark @interior* meem.fina ^;
       behshape.init @interior* behshape.medi lookup earlier.mark

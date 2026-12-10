@@ -10,7 +10,6 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "ComplexChainSubtable.h"
 #include "Subtable.h"
 
 using namespace std;
@@ -118,48 +117,7 @@ void LookupDefinitionVisitor::accept(LookupFlag& flag) {
         std::vector<std::uint16_t>(codes.begin(), codes.end()));
   }
 }
-// A connected group of complex actions must live in a single LookupList.
-// Resolve after all forward references, including cycles, have been loaded.
-static void resolveComplexLookupTables(OtLayout& layout, size_t first) {
-  std::unordered_map<Lookup*, std::vector<Lookup*>> neighbors;
-  for (size_t i = first; i < layout.lookups.size(); ++i) {
-    auto* lookup = layout.lookups[i];
-    if (lookup->type == Lookup::complexChain) neighbors.try_emplace(lookup);
-  }
-  for (auto& [lookup, targets] : neighbors) {
-    for (auto* subtable : lookup->subtables) {
-      for (const auto& name : static_cast<ComplexChainSubtable*>(subtable)->lookupNames) {
-        auto found = layout.lookupsIndexByName.find(name);
-        if (found == layout.lookupsIndexByName.end()) continue; // Diagnosed by the writer.
-        auto* target = layout.lookups.at(found->second);
-        targets.push_back(target);
-        if (auto it = neighbors.find(target); it != neighbors.end())
-          it->second.push_back(lookup);
-      }
-    }
-  }
-  std::unordered_set<Lookup*> visited;
-  for (const auto& entry : neighbors) {
-    if (!visited.insert(entry.first).second) continue;
-    std::vector<Lookup*> group{entry.first};
-    bool positioning = false, substitution = false;
-    for (size_t i = 0; i < group.size(); ++i) {
-      for (auto* target : neighbors.at(group[i])) {
-        if (neighbors.contains(target)) {
-          if (visited.insert(target).second) group.push_back(target);
-        } else if (target->isGsubLookup()) substitution = true;
-        else positioning = true;
-      }
-    }
-    if (positioning && substitution)
-      throw std::runtime_error(entry.first->name + ": cannot mix GSUB and GPOS actions in a complex lookup");
-    if (positioning)
-      for (auto* lookup : group) lookup->type = Lookup::complexPosition;
-  }
-}
-
 void LookupDefinitionVisitor::accept(LookupDefinition& lookupDefinition) {
-  const auto firstNewLookup = otlayout->lookups.size();
   std::unordered_set<std::string>* old_refLookups = this->refLookups;
   Lookup* old_lookup = this->lookup;
   int old_nextautolookup = this->nextautolookup;
@@ -195,15 +153,20 @@ void LookupDefinitionVisitor::accept(LookupDefinition& lookupDefinition) {
       found = otlayout->lookupsIndexByName.find(refLookupName);
       lookupsIndex = found == otlayout->lookupsIndexByName.end() ? -1 : found->second;
     }
-    if (!currentFeature.empty() && lookupsIndex != -1) {
-      Lookup* ll = otlayout->lookups[lookupsIndex];
-      if (ll->feature == "inherited") {
-        otlayout->allFeatures[currentFeature].insert(ll);
+    if (lookupsIndex != -1) {
+      auto* target = otlayout->lookups[lookupsIndex];
+      if ((lookup->type == Lookup::complexChain || lookup->type == Lookup::complexPosition) &&
+          lookup->isGsubLookup() != target->isGsubLookup()) {
+        const char* table = lookup->isGsubLookup() ? "GSUB" : "GPOS";
+        throw std::runtime_error(lookup->name + ": complex block requires a " + table +
+                                 " action lookup: " + refLookupName);
+      }
+      if (!currentFeature.empty() && target->feature == "inherited") {
+        otlayout->allFeatures[currentFeature].insert(target);
       }
     }
   }
 
-  if (!old_lookup) resolveComplexLookupTables(*otlayout, firstNewLookup);
   this->refLookups = old_refLookups;
   this->lookup = old_lookup;
   this->nextautolookup = old_nextautolookup;

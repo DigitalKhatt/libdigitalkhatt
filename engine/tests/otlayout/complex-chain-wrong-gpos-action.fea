@@ -1,0 +1,7 @@
+lookup sub.one { sub alef.isol by waw.isol; } sub.one;
+feature mixd {
+  lookup wrong.action {
+    feature mixd;
+    pos complex { alef.isol lookup sub.one ^; };
+  } wrong.action;
+} mixd;
