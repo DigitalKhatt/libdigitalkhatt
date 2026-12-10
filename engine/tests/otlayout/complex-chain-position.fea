@@ -1,0 +1,90 @@
+# Place the positioning class of the complex lookup in its action targets,
+# including forward references. The ordinary features serve as the reference.
+feature pxcm {
+  lookup complex.position {
+    feature pxcm;
+    lookupflag IgnoreMarks;
+    complex { alef.isol lookup shift.one lookup shift.two waw.isol lookup pair.shift ^; };
+    complex { alef.isol lookup shift.two ^; };
+  } complex.position;
+} pxcm;
+feature pxot {
+  lookup classic.position {
+    feature pxot;
+    lookupflag IgnoreMarks;
+    pos alef.isol' lookup shift.one lookup shift.two waw.isol' lookup pair.shift;
+  } classic.position;
+  lookup classic.second {
+    feature pxot;
+    pos alef.isol' lookup shift.two;
+  } classic.second;
+} pxot;
+lookup shift.one { pos alef.isol <30 10 60 0>; } shift.one;
+lookup shift.two { pos alef.isol <11 25 40 0>; } shift.two;
+lookup pair.shift { pos waw.isol <0 0 17 0> meem.isol <8 43 0 0>; } pair.shift;
+
+feature pncm {
+  lookup classic.calls.complex {
+    feature pncm;
+    pos waw.isol alef.isol' lookup inner.complex;
+  } classic.calls.complex;
+} pncm;
+lookup inner.complex {
+  complex { waw.isol $ alef.isol lookup shift.one ^; };
+  complex { alef.isol lookup shift.two ^; };
+} inner.complex;
+feature pnot {
+  lookup classic.calls.single {
+    feature pnot;
+    pos waw.isol alef.isol' lookup shift.one lookup shift.two;
+  } classic.calls.single;
+} pnot;
+
+feature pccm {
+  lookup complex.calls.classic {
+    feature pccm;
+    complex { waw.isol lookup inner.classic ^; };
+  } complex.calls.classic;
+} pccm;
+lookup inner.classic { pos waw.isol' alef.isol' lookup shift.one; } inner.classic;
+feature pcot {
+  lookup classic.calls.classic {
+    feature pcot;
+    pos waw.isol' lookup inner.classic;
+  } classic.calls.classic;
+} pcot;
+
+lookup attach.fatha {
+  pos base alef.isol <anchor 350 600> markClass fatha <anchor 15 35> @top;
+} attach.fatha;
+feature pmcm {
+  lookup complex.attachment {
+    feature pmcm;
+    complex { alef.isol fatha lookup attach.fatha ^; };
+  } complex.attachment;
+} pmcm;
+feature pmot {
+  lookup classic.attachment {
+    feature pmot;
+    pos alef.isol' fatha' lookup attach.fatha;
+  } classic.attachment;
+} pmot;
+
+feature prcm {
+  lookup begin.recursive {
+    feature prcm;
+    pos waw.isol alef.isol' lookup recursive.position;
+  } begin.recursive;
+} prcm;
+lookup recursive.position {
+  complex {
+    alef.isol lookup shift.one alef.isol lookup recursive.position ^;
+    alef.isol lookup shift.one ^;
+  };
+} recursive.position;
+feature prot {
+  lookup unrolled.position {
+    feature prot;
+    pos waw.isol alef.isol' lookup shift.one alef.isol' lookup shift.one alef.isol' lookup shift.one;
+  } unrolled.position;
+} prot;

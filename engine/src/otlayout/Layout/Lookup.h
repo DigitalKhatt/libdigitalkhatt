@@ -47,7 +47,8 @@ public:
     contextpos = 7,
     chainingpos = 8,
     extensiongpos = 9,
-    fsmgpos = 20
+    fsmgpos = 20,
+    complexPosition = 21,  // DigitalKhatt complex contextual positioning.
   };
 
   class Type {

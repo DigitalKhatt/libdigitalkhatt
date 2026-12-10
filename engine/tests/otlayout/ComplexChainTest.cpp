@@ -10,6 +10,7 @@
 #include "digitalkhatt/project/GlyphSources.h"
 #include <hb-ot.h>
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -288,6 +289,64 @@ void checkRewindFailure(const OtLayout& layout, hb_font_t* font, LookupCalls& ob
 }
 }  // namespace
 
+static void checkComplexPositioning(OtLayout& layout, const fs::path& features) {
+  using feayy::complex_chain::OutputFormat;
+  for (auto format : {OutputFormat::Draft, OutputFormat::Registers, OutputFormat::Backlinks}) {
+    layout.complexChainFormat = format;
+    layout.loadLookupFile(features.string());
+    std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> parent(layout.createFont(1), hb_font_destroy);
+    std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)> font(hb_font_create_sub_font(parent.get()), hb_font_destroy);
+    auto* funcs = hb_font_funcs_create();
+    hb_font_funcs_set_nominal_glyph_func(funcs, nominal, nullptr, nullptr);
+    hb_font_set_funcs(font.get(), funcs, nullptr, nullptr);
+    hb_font_funcs_destroy(funcs);
+    auto positions = [&](const char* spec, Names text) {
+      auto b = makeBuffer(layout, text);
+      hb_feature_t f;
+      const char* shapers[] = {"ot", nullptr};
+      if (!hb_feature_from_string(spec, -1, &f) || !hb_shape_full(font.get(), b.get(), &f, 1, shapers))
+        throw std::runtime_error(std::string("GPOS shaping failed: ") + spec);
+      unsigned length;
+      auto* infos = hb_buffer_get_glyph_infos(b.get(), &length);
+      auto* pos = hb_buffer_get_glyph_positions(b.get(), nullptr);
+      std::vector<std::array<int64_t,6>> result;
+      for (unsigned i = 0; i < length; ++i)
+        result.push_back({infos[i].codepoint, infos[i].cluster, pos[i].x_advance, pos[i].y_advance,
+                          pos[i].x_offset, pos[i].y_offset});
+      return result;
+    };
+    auto compare = [&](const char* complex, const char* classic, Names text) {
+      auto expected = positions(classic, text);
+      if (expected == positions("pxot=0", text) || positions(complex, text) != expected)
+        throw std::runtime_error(std::string("GPOS mismatch for ") + complex + " in format " + std::to_string(int(format)));
+    };
+    const char *a = "alef.isol", *w = "waw.isol", *m = "meem.isol";
+    compare("pxcm", "pxot", {a,w,m,a,"fatha",w,m});
+    compare("pxcm[3:7]", "pxot[3:7]", {a,w,m,a,"fatha",w,m});
+    compare("pncm", "pnot", {w,a,a,w,a});
+    compare("pccm", "pcot", {w,a,a,w,a});
+    compare("pmcm", "pmot", {a,"fatha",w,a,"fatha"});
+    compare("prcm", "prot", {w,a,a,a});
+    if (!layout.gposlookupsIndexByName.contains("complex.position") ||
+        layout.gsublookupsIndexByName.contains("complex.position"))
+      throw std::runtime_error("complex positioning index is in the wrong layout table");
+  }
+  layout.setExtended(false);
+  layout.loadLookupFile(features.string());
+  layout.getGPOS();
+  if (!layout.gposlookupsIndexByName.contains("classic.calls.complex") ||
+      layout.gposlookupsIndexByName.contains("inner.complex"))
+    throw std::runtime_error("standard GPOS retained an action on an omitted complex lookup");
+  layout.setExtended(true);
+  try {
+    layout.loadLookupFile((features.parent_path()/"complex-chain-mixed-tables.fea").string());
+  } catch (const std::runtime_error& error) {
+    if (std::string_view(error.what()).find("cannot mix GSUB and GPOS") != std::string_view::npos) return;
+    throw;
+  }
+  throw std::runtime_error("mixed GSUB and GPOS actions accepted");
+}
+
 int main(int argc, char** argv) {
   if (argc != 3 && argc != 4) return 2;
   try {
@@ -299,6 +358,10 @@ int main(int argc, char** argv) {
     digitalkhatt::project::ProjectGlyphSources::load(project).registerWith(mp);
     OtLayout layout(&mp, true, true);
     layout.useNormAxisValues = false;
+    if (argc == 4 && std::string_view(argv[3]) == "position") {
+      checkComplexPositioning(layout, argv[2]);
+      return 0;
+    }
     using feayy::complex_chain::OutputFormat;
     const bool backlinks = argc == 4 && std::string_view(argv[3]) == "backlinks";
     const bool draft = argc == 4 && !backlinks;

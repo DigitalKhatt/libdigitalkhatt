@@ -991,7 +991,8 @@ static void forEachTableLookup(const OtLayout& layout, bool gsub, auto visit) {
   std::uint16_t index = 0;
   for (auto* lookup : layout.lookups) {
     if (lookup->isGsubLookup() != gsub || layout.disabledLookupNames().contains(lookup->name)) continue;
-    if (!layout.isExtended() && (lookup->type == Lookup::fsmgsub || lookup->type == Lookup::complexChain)) continue;
+    if (!layout.isExtended() && (lookup->type == Lookup::fsmgsub || lookup->type == Lookup::complexChain ||
+                                 lookup->type == Lookup::complexPosition)) continue;
     visit(lookup, index++);
   }
 }

@@ -318,6 +318,11 @@ lookup_statement
 	| classdefinition { $$ = $1; }
 	| gsubrule { $$ = $1; }
 	| gposrule { $$ = $1; }
+	| COMPLEX '{' rules '}' {
+		auto* block = new TableDefinition("complex");
+		block->updatePass(std::move($rules));
+		$$ = block;
+	}
 	| lookup_definition { $$ = $1; }
 	| featurereference { $$ = new FeatureReference($1); }
 	| conditional_statement_lookup { $$ = $1; }
@@ -376,11 +381,6 @@ gsubrule
 	| multiplesub {$$ = $1;}
 	| alternatesub {$$ = $1;}
 	| contextualligagsub {$$ = $1;}
-	| COMPLEX '{' rules '}' {
-		auto* block = new TableDefinition("complex");
-		block->updatePass(std::move($rules));
-		$$ = block;
-	}
 	;
 
 singlesub

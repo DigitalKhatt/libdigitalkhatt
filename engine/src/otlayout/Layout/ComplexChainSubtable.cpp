@@ -153,13 +153,17 @@ digitalkhatt::ByteBuffer ComplexChainSubtable::getOpenTypeTable(bool) {
     return static_cast<uint16_t>(value);
   };
   std::vector<uint16_t> lookupIndices;
+  const bool gsub = m_lookup->isGsubLookup();
+  const auto& indices = gsub ? m_layout->gsublookupsIndexByName : m_layout->gposlookupsIndexByName;
   for (const auto& target : lookupNames) {
-    auto it = m_layout->gsublookupsIndexByName.find(target);
-    if (it == m_layout->gsublookupsIndexByName.end())
-      throw std::runtime_error(name + ": unknown or disabled GSUB lookup " + target);
-    const auto type = m_layout->gsublookups.at(it->second)->type;
-    if (type != Lookup::single && type != Lookup::alternate)
-      throw std::runtime_error(name + ": complex actions require a single or alternate substitution: " + target);
+    auto it = indices.find(target);
+    if (it == indices.end())
+      throw std::runtime_error(name + ": unknown or disabled " + (gsub ? "GSUB" : "GPOS") + " lookup " + target);
+    if (gsub) {
+      const auto type = m_layout->gsublookups.at(it->second)->type;
+      if (type != Lookup::single && type != Lookup::alternate)
+        throw std::runtime_error(name + ": complex actions require a single or alternate substitution: " + target);
+    }
     if (it->second >= ChainAction::Restart) throw std::runtime_error(name + ": lookup index reserved for restart");
     lookupIndices.push_back(it->second);
   }

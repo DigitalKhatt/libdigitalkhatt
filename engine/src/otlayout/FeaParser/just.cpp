@@ -110,7 +110,7 @@ namespace feayy {
     }
 
     // A standalone named VMF table has its own pass grammar and host actions.
-    // Complex substitution lookups are always compiled by the branch above.
+    // Complex contextual lookups are compiled by the branch above.
     if (lookup) throw std::runtime_error("Expected a complex block in " + lookup->name);
     auto standalone = std::make_unique<Lookup>(otlayout);
     standalone->type = Lookup::fsmgsub;

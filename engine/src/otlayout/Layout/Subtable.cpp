@@ -2553,11 +2553,26 @@ void ChainingSubtable::readJson(const ParameterJsonObject& ruleObject) {
 digitalkhatt::ByteBuffer ChainingSubtable::getOpenTypeTable(bool extended) {
   digitalkhatt::ByteBuffer root;
   digitalkhatt::ByteBuffer coverages;
+  digitalkhatt::ByteBuffer records;
+  const auto& indices = m_lookup->isGsubLookup() ? m_layout->gsublookupsIndexByName : m_layout->gposlookupsIndexByName;
+  for (const auto& record : compiledRule.lookupRecords) {
+    const std::string localName = m_lookup->name + "." + record.lookupName;
+    const auto& target = m_layout->lookupsIndexByName.contains(localName) ? localName : record.lookupName;
+    auto found = indices.find(target);
+    if (found == indices.end()) {
+      // Known lookups can be disabled or omitted by the export profile.
+      auto defined = m_layout->lookupsIndexByName.find(target);
+      if (defined != m_layout->lookupsIndexByName.end() &&
+          m_layout->lookups.at(defined->second)->isGsubLookup() == m_lookup->isGsubLookup()) continue;
+      throw std::runtime_error(m_lookup->name + ": unknown contextual lookup in this layout table: " + target);
+    }
+    records << record.position << static_cast<std::uint16_t>(found->second);
+  }
 
   std::uint16_t backtrackGlyphCount = compiledRule.backtrack.size();
   std::uint16_t inputGlyphCount = compiledRule.input.size();
   std::uint16_t lookaheadGlyphCount = compiledRule.lookahead.size();
-  std::uint16_t substitutionCount = compiledRule.lookupRecords.size();
+  std::uint16_t substitutionCount = records.size() / 4;
 
   std::uint16_t beginoffsets = 2 + 2 * (3 + backtrackGlyphCount + inputGlyphCount + lookaheadGlyphCount) + 2 + 4 * substitutionCount;
 
@@ -2611,31 +2626,7 @@ digitalkhatt::ByteBuffer ChainingSubtable::getOpenTypeTable(bool extended) {
   }
 
   root << substitutionCount;
-
-  for (int i = 0; i < substitutionCount; i++) {
-    auto lookeprecord = compiledRule.lookupRecords.at(i);
-    root << lookeprecord.position;
-    std::uint16_t lookupListIndex;
-
-    std::string fullname = m_lookup->name + "." + lookeprecord.lookupName;
-
-    if (m_lookup->isGsubLookup()) {
-      if (m_layout->gsublookupsIndexByName.contains(fullname)) {
-        lookupListIndex = m_layout->gsublookupsIndexByName[fullname];
-      } else {
-        lookupListIndex = m_layout->gsublookupsIndexByName[lookeprecord.lookupName];
-      }
-    } else {
-      if (m_layout->gposlookupsIndexByName.contains(fullname)) {
-        lookupListIndex = m_layout->gposlookupsIndexByName[fullname];
-      } else {
-        lookupListIndex = m_layout->gposlookupsIndexByName[lookeprecord.lookupName];
-      }
-    }
-
-    root << lookupListIndex;
-  }
-
+  root.append(records);
   root.append(coverages);
 
   return root;

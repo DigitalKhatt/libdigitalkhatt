@@ -35,7 +35,7 @@ struct ChainNode {
 };
 }  // namespace digitalkhatt::opentype
 
-// All complex encodings share one GSUB lookup type and one feature-language frontend.
+// GSUB and GPOS use the same three encodings. Action indices belong to the parent table.
 struct ComplexChainSubtable : Subtable {
   using Subtable::Subtable;
 
@@ -49,7 +49,7 @@ struct ComplexChainSubtable : Subtable {
   std::vector<unsigned> backupNode;  // Indexed by backup length minus minBackup.
   std::vector<digitalkhatt::opentype::ChainNode> ChainNode;
 
-  std::vector<std::string> lookupNames;  // Compiler-side GSUB references.
+  std::vector<std::string> lookupNames;
 
   bool isExtended() override { return true; }
   digitalkhatt::ByteBuffer getOpenTypeTable(bool extended) override;

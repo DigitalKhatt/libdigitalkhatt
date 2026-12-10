@@ -258,7 +258,7 @@ void usage() {
       "  --pages A[-B]              Inclusive range; default all corpus pages\n"
       "  --summary-limit N          Legacy alias for --report-limit\n"
       "  --database PATH           Quran SQLite database\n"
-      "  --complex-format 1|2|3    Complex GSUB subtable format (default: 2)\n"
+      "  --complex-format 1|2|3    Complex GSUB/GPOS subtable format (default: 2)\n"
       "  --features PATH           Font feature file (default features.fea)\n"
       "  --resources DIR           MetaPost resource directory\n"
       "  --pdf-resources DIR       Bundled fonts and images for PDF output\n"

@@ -40,7 +40,7 @@ void usage(const char* program) {
          "  --glyphs PATH           Override glyph source file (default: project manifest)\n"
          "  --profile PROFILE       justification or portable (default: project setting)\n"
          "  --extended              Generate the extended online-shaper font\n"
-         "  --complex-format 1|2|3  Complex GSUB subtable format (default: 2)\n"
+         "  --complex-format 1|2|3  Complex GSUB/GPOS subtable format (default: 2)\n"
          "  --no-variable           Disable OpenType variable axes\n"
          "  --disable-lookup NAME   Disable a lookup; may be repeated\n"
          "  -h, --help              Show this help\n";
