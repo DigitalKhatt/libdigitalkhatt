@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <hb.h>
 #include <sqlite3.h>
@@ -84,6 +85,17 @@ Catalog::Catalog(const std::filesystem::path& file) {
   db_.reset(raw, sqlite3_close);
   if (status != SQLITE_OK) throw std::runtime_error("Cannot open the Medina catalog at " + file.string());
   sqlite3_busy_timeout(raw, 5000);
+  auto coordinates = query(raw, "SELECT CAST(substr(page_id,5) AS INTEGER),pdf_to_raster FROM catalog_coordinates");
+  while (next(coordinates.get())) {
+    const auto page = sqlite3_column_int(coordinates.get(), 0);
+    const auto* json = reinterpret_cast<const char*>(sqlite3_column_text(coordinates.get(), 1));
+    std::array<double, 6> transform{};
+    if (!json || glz::read_json(transform, std::string_view(json)) ||
+        !std::ranges::all_of(transform, [](double value) { return std::isfinite(value); }) ||
+        transform[1] != 0 || transform[2] != 0 || transform[0] <= 0 || transform[3] <= 0)
+      throw std::runtime_error("Expected an axis-aligned PDF-to-raster transform for page " + std::to_string(page));
+    scales_.emplace(page, PageScale{FontUnitsPerPdfPoint / transform[0], FontUnitsPerPdfPoint / transform[3]});
+  }
   auto words = query(raw,
                      "SELECT CAST(substr(page_id,5) AS INTEGER),line,text,x,x+w,id "
                      "FROM words ORDER BY page_id,line,ordinal");
@@ -107,17 +119,24 @@ Catalog::Catalog(const std::filesystem::path& file) {
     row.baseline = sqlite3_column_double(baselines.get(), 2);
     row.hasBaseline = true;
   }
-  // A corpus-wide scale. The catalog bounds for an ayah number omit the
-  // surrounding ornament, so don't use those outer words for calibration.
+  // The independent font reconstruction reports the ordinary artwork line span.
+  // Outer ayah numerals omit the surrounding ornament in their word bounds.
   std::vector<double> widths;
   auto isDigit = [](char16_t c) { return c >= u'٠' && c <= u'٩'; };
   for (const auto& [key, row] : lines_)
     if (key.first > 2 && !row.words.front().text.empty() && !row.words.back().text.empty() &&
         !isDigit(row.words.front().text.front()) && !isDigit(row.words.back().text.front()) && row.right > row.left)
       widths.push_back(row.right - row.left);
-  if (widths.empty()) throw std::runtime_error("No ordinary lines available to calibrate the catalog");
+  if (widths.empty()) throw std::runtime_error("No ordinary lines in the catalog");
   std::sort(widths.begin(), widths.end());
   ordinaryLineWidth = (widths[(widths.size() - 1) / 2] + widths[widths.size() / 2]) / 2;
+}
+
+PageScale Catalog::scale(int page) const {
+  auto it = scales_.find(page);
+  if (it == scales_.end())
+    throw std::runtime_error("Missing PDF-to-raster transform for page " + std::to_string(page));
+  return it->second;
 }
 
 const Line* Catalog::line(int page, int number) const {

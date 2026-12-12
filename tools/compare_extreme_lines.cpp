@@ -2267,8 +2267,10 @@ void writeMedinaWords(std::ostream& csv, OtLayout& layout, const LineLayoutInfo&
 void drawMedinaArtwork(PageContentContext* context, const medina_artwork::Catalog& catalog,
                        int page, int number, double right, double baseline, double scale) {
   const auto& line = *catalog.line(page, number);
+  const auto artworkScale = catalog.scale(page);
+  const double sx = scale * artworkScale.x, sy = scale * artworkScale.y;
   context->q();
-  context->cm(scale, 0, 0, -scale, right - line.right * scale, baseline + line.baseline * scale);
+  context->cm(sx, 0, 0, -sy, right - line.right * sx, baseline + line.baseline * sy);
   for (const auto& path : catalog.outlines(page, number)) {
     const char* cursor = path.d.c_str();
     std::ostringstream pdf;
@@ -2311,7 +2313,7 @@ void writeMedinaProof(const fs::path& path, OtLayout& layout, const medina_artwo
     const auto& art = *catalog.line(record.page, record.number);
     extent = std::max({extent, oldMadinaInkBounds(layout, record.natural).width(),
                        oldMadinaInkBounds(layout, record.shaped).width(),
-                       (art.right - art.left) * target / catalog.ordinaryLineWidth});
+                       (art.right - art.left) * catalog.scale(record.page).x});
   }
   const double scale = (right - margin - 8) / extent;
   for (const auto& r : lines) {
@@ -2338,8 +2340,8 @@ void writeMedinaProof(const fs::path& path, OtLayout& layout, const medina_artwo
     row(219, "Final layout", r.shaped, r.shaped.xscale);
     label(153, "1441 Hafs artwork", 10);
     drawTargetGuides(context, right, 104, r.shaped.desiredLineWidth, scale);
-    drawMedinaArtwork(context, catalog, r.page, r.number, right, 104, scale * target / catalog.ordinaryLineWidth);
-    label(29, "Guides mark the native target. Artwork uses one corpus-wide scale and the catalog word bounds for right alignment.", 9);
+    drawMedinaArtwork(context, catalog, r.page, r.number, right, 104, scale);
+    label(29, "Guides mark the native target. Artwork uses 66 FU per source PDF point and aligns at the right word bound.", 9);
     writer.EndPageContentContext(context);
     writer.WritePageReleaseAndReturnPageID(page);
   }
@@ -2476,7 +2478,7 @@ int compareMedinaV4(int argc, char** argv) {
       if (!centered && alignment == "base-words") {
         const bool overfull = unscaled > inputs[i].width;
         if (overfull || (verifyFit && tight))
-          writeMedinaWords(wordCsv, layout, s, inputs[i].text, *art, OtLayout::TextWidth / catalog.ordinaryLineWidth);
+          writeMedinaWords(wordCsv, layout, s, inputs[i].text, *art, catalog.scale(p).x);
         if (count && (overfull || tight))
           proofs.push_back({p, number, std::move(natural[i]), std::move(shaped[i])});
       }
@@ -2536,8 +2538,9 @@ int compareMedinaV4(int argc, char** argv) {
   fs::rename(staging.path() / csvPath.filename(), csvPath);
   fs::rename(staging.path() / wordsPath.filename(), wordsPath);
   std::cout << measured << " body lines, " << naturalTight << " naturally overfull, " << compressed
-            << " with horizontal compression.\nArtwork calibration " << catalog.ordinaryLineWidth << " catalog pixels per "
-            << OtLayout::TextWidth << " FU.\nLine CSV " << csvPath << "\nWord CSV " << wordsPath << '\n';
+            << " with horizontal compression.\nArtwork scale " << medina_artwork::FontUnitsPerPdfPoint
+            << " FU per source PDF point.\nOrdinary artwork line span " << catalog.ordinaryLineWidth
+            << " catalog pixels.\nLine CSV " << csvPath << "\nWord CSV " << wordsPath << '\n';
   if (!proofs.empty())
     std::cout << "Proof " << pdf << " (" << proofs.size() << (proofs.size() == 1 ? " line)\n" : " lines)\n");
   else

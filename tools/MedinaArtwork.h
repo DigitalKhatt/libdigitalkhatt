@@ -11,6 +11,9 @@ struct sqlite3;
 
 namespace medina_artwork {
 
+// Same scale as Save Picture in the Medina Mushaf Analyzer (4800 / 72).
+inline constexpr double FontUnitsPerPdfPoint = 66;
+
 // The catalog stores original artwork in raster coordinates (y increasing down).
 struct Path {
   std::string d, fillRule;
@@ -27,16 +30,22 @@ struct Line {
   bool hasBaseline = false;
 };
 
+struct PageScale {
+  double x, y;  // Font units per catalog pixel.
+};
+
 class Catalog {
  public:
   explicit Catalog(const std::filesystem::path& file);
   const Line* line(int page, int number) const;
   std::vector<Path> outlines(int page, int number) const;
+  PageScale scale(int page) const;
   double ordinaryLineWidth = 0;
 
  private:
   std::shared_ptr<sqlite3> db_;
   std::map<std::pair<int, int>, Line> lines_;
+  std::map<int, PageScale> scales_;
 };
 
 // Comparison keys only. Always shape the original corpus string.
