@@ -59,6 +59,10 @@ Context covers the word's full before/after extent, plus 400 font units on each
 side and one adjacent line above and below. The HTML shares repeated glyph data
 between cases to keep full-corpus comparisons smaller.
 
+`--no-viewer` writes only `summary.json` and `changes.csv`. It skips the
+neighbouring context, `changes.json` and `comparison.html`, for automated
+checks that only need the counts and movements.
+
 The binary contains final placements and ink, not XPBD residuals or original
 HarfBuzz positions. Use the existing placement/violation exports for explaining
 solver constraints. Surah headings use a separate font, absent from v4 outlines,

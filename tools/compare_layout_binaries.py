@@ -5,6 +5,7 @@ Optional <binary>.json sidecars provide UTF-16 source words, glyph names and
 absolute baselines. Without sidecars, review cases cover whole body lines.
 """
 import argparse
+import collections
 import csv
 import hashlib
 import itertools
@@ -148,7 +149,7 @@ def signature(glyphs):
                   for g in glyphs for contour in g['contours'])
 
 
-def compare(before, after):
+def compare(before, after, context=True):
     cases = []; total = 0; pages = 0
     for p, (a, b) in enumerate(itertools.zip_longest(before, after)):
         pages += 1
@@ -156,9 +157,16 @@ def compare(before, after):
         b = b or dict(glyphs=[], words={})
         total += len(b['glyphs'])
         keys = sorted(a['words'].keys() | b['words'].keys())
+        # Glyphs of each word, in page order.
+        by_word = []
+        for record in (a, b):
+            groups = collections.defaultdict(list)
+            for g in record['glyphs']:
+                groups[g['line'], g['word']].append(g)
+            by_word.append(groups)
         for line, word in keys:
-            old = [g for g in a['glyphs'] if (g['line'], g['word']) == (line, word)]
-            new = [g for g in b['glyphs'] if (g['line'], g['word']) == (line, word)]
+            old = by_word[0].get((line, word), [])
+            new = by_word[1].get((line, word), [])
             if signature(old) == signature(new):
                 continue
             changes = []; changed_indices = set(); maximum = 0; outline_changed = False; structure_changed = len(old) != len(new)
@@ -190,22 +198,25 @@ def compare(before, after):
                 changes=changes, maximumMovement=maximum, outlineChanged=outline_changed,
                 structureChanged=structure_changed, regression=False,
                 changedIndices=sorted(changed_indices),
-                before=neighbors(a), after=neighbors(b), findings={}))
+                before=neighbors(a) if context else [], after=neighbors(b) if context else [], findings={}))
     return cases, dict(pages=pages, glyphs=total, changedWords=len(cases),
                        changedGlyphs=sum(len(c['changes']) for c in cases), rawOnlyGlyphs=0,
                        outlineChangedWords=sum(c['outlineChanged'] for c in cases), binaryComparison=True)
 
 
-def write_report(cases, summary, output_dir):
-    """Write the shared offline viewer and complete machine-readable changes."""
+def write_report(cases, summary, output_dir, viewer=True):
+    """Write the summary and the changes as CSV, and unless viewer is False, the shared offline viewer and the
+    complete machine-readable changes."""
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
-    (output_dir / 'changes.json').write_text(json.dumps(cases, ensure_ascii=False, separators=(',', ':')))
     with (output_dir / 'changes.csv').open('w') as stream:
         writer = csv.writer(stream); writer.writerow(['page', 'line', 'word', 'text', 'glyph', 'kind', 'delta_x', 'delta_y'])
         for c in cases:
             for g in c['changes']:
                 writer.writerow([c['page'], c['line'], c['word'], c['text'], g['name'], g['kind'], g['x'], g['y']])
+    if not viewer:
+        return
+    (output_dir / 'changes.json').write_text(json.dumps(cases, ensure_ascii=False, separators=(',', ':')))
     template = Path(__file__).with_name('placement_comparison.html').read_text()
     # Cases on the same page often share context. Embed each positioned glyph
     # once; the viewer resolves references before filtering or drawing cases.
@@ -233,6 +244,8 @@ def main():
     parser.add_argument('--before-repeat', type=Path)
     parser.add_argument('--after-repeat', type=Path)
     parser.add_argument('--skip-repeatability-check', action='store_true')
+    parser.add_argument('--no-viewer', action='store_true',
+                        help='Write only summary.json and changes.csv (no changes.json or comparison.html)')
     parser.add_argument('--line-spacing', type=float, help='Override saved line spacing when baseline sidecars are absent')
     args = parser.parse_args(); proof = {}
     for side in ('before', 'after'):
@@ -251,16 +264,17 @@ def main():
     labels = [metadata(p, d) for p, d in zip((args.before, args.after), documents)]
     if bool(labels[0]) != bool(labels[1]):
         raise ValueError('Provide sidecars for both exports, or neither')
-    cases, summary = compare(*(resolve(d, m, args.line_spacing) for d, m in zip(documents, labels)))
+    cases, summary = compare(*(resolve(d, m, args.line_spacing) for d, m in zip(documents, labels)), context=not args.no_viewer)
     summary['inkGlyphs'] = summary['glyphs']
     summary['glyphs'] = sum(len(line['glyphs']) for page in documents[1]['pages'] for line in page if line['kind'] != 1)
     summary['repeatability'] = proof
     summary['configuration'] = dict(before=str(args.before.resolve()), after=str(args.after.resolve()),
         version=4, wordLabels=bool(labels[0]), lineSpacingWithoutSidecar=args.line_spacing,
         beforeSha256=sha256(args.before), afterSha256=sha256(args.after))
-    write_report(cases, summary, args.output_dir)
+    write_report(cases, summary, args.output_dir, viewer=not args.no_viewer)
     print(json.dumps({k: v for k, v in summary.items() if k not in ('repeatability', 'configuration')}, indent=2))
-    print(args.output_dir / 'comparison.html')
+    if not args.no_viewer:
+        print(args.output_dir / 'comparison.html')
 
 
 if __name__ == '__main__':
