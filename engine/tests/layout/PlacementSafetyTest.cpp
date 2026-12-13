@@ -29,14 +29,18 @@ void require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
-void intentionalMarkHullPolicy() {
-  const geometry::Poly lShape{{0,0},{100,0},{100,20},{20,20},{20,100},{0,100}};
+geometry::ContourCubic polygonContour(const geometry::Poly& points) {
   geometry::ContourCubic contour;
-  for (size_t i=0;i<lShape.size();++i) {
-    const auto a=lShape[i], b=lShape[(i+1)%lShape.size()];
+  for (size_t i=0;i<points.size();++i) {
+    const auto a=points[i], b=points[(i+1)%points.size()];
     contour.segs.push_back({a,a,b,b});
   }
-  const geometry::GlyphCubic outline{{contour}};
+  return contour;
+}
+
+void intentionalMarkHullPolicy() {
+  const geometry::Poly lShape{{0,0},{100,0},{100,20},{20,20},{20,100},{0,100}};
+  const geometry::GlyphCubic outline{{polygonContour(lShape)}};
   const auto mark=buildGlyphCollisionGeometry(outline,true);
   const auto base=buildGlyphCollisionGeometry(outline,false);
   require(mark.size()==1, "Marks must retain an unsplit component hull proxy");
@@ -47,6 +51,21 @@ void intentionalMarkHullPolicy() {
           "Mark support mapping must collide with space inside its component hull");
   require(!geometry::getDistance(base,inCavity,80).contact.intersect,
           "Decomposed base parts must preserve their concave free space");
+}
+
+void collisionOnLowerKasratanStroke() {
+  // Madina p. 566, line 4. Only the lower stroke crosses the preceding reh.
+  const geometry::GlyphCubic kasratan{{
+      polygonContour({{58,0},{73,47},{226,99},{211,52}}),
+      polygonContour({{1,-99},{16,-52},{169,0},{154,-47}})}};
+  const auto ink = geometry::buildConvexPartsFromCubics(kasratan, geometry::CUBIC_FLATNESS_TOLERANCE);
+  const geometry::GeometrySet tail(std::vector<geometry::Poly>{{{15,-92},{65,-92},{65,-77},{15,-77}}});
+  const auto contacts = findCollisionContacts({{&tail, "reh.fina", 0, 0, false, 1},
+                                               {&ink, "kasratanidgham", 0, 0, true, 1}}, 10);
+  require(contacts.size() == 1 && contacts.front().contact.intersect,
+          "Save Collision must detect ink crossing only the lower kasratan stroke");
+  require(buildGlyphCollisionGeometry(kasratan, true).size() == 2,
+          "Placement must retain both kasratan strokes");
 }
 
 struct Fixture {
@@ -2006,6 +2025,7 @@ void additionalCollisionMarks() {
 int main() {
   try {
     intentionalMarkHullPolicy();
+    collisionOnLowerKasratanStroke();
     additionalCollisionMarks();
     markFrameSafety();
     framePreservesInitialWaqfSlot();

@@ -441,13 +441,11 @@ std::vector<Poly> unionNoHoles(const std::vector<Poly>& polys, double scale) {
     subject.push_back(std::move(path));
   }
   Paths64 sol = Union(subject, FillRule::NonZero);
-  // Filter: keep only outer (area > 0 in our coordinate convention)
   std::vector<Poly> out;
-  for (auto& q : sol) {
-    double A = 0;
-    for (size_t i = 1; i < q.size(); ++i)
-      A += (double)q[i - 1].x * q[i].y - (double)q[i - 1].y * q[i].x;
-    if (A <= 0) continue;  // drop holes Poly poly;
+  for (const auto& q : sol) {
+    // Clipper paths close implicitly. Include the last-to-first edge so the
+    // distinction between outer contours and holes is independent of position.
+    if (Clipper2Lib::Area(q) <= 0) continue;
     Poly poly;
     poly.reserve(q.size() + 1);
     for (auto& pt : q) poly.push_back(Vec2{pt.x / SCALE, pt.y / SCALE});
