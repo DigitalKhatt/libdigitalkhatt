@@ -134,7 +134,10 @@ int main(int argc, char** argv) {
     writeParameterJson(afterInspection, afterJson);
     require(beforeJson == afterJson,
             "Inspecting a stretched default must not insert parameter records");
-    auto chains = lookupPatterns(layout, "lowmarkafterwawandreh.mark");
+    // Generated Madina lookups put the full contexts behind a short guard.
+    const auto lowMarks = layout.lookupsIndexByName.contains("rehwawlowmarks.rules")
+        ? "rehwawlowmarks.rules" : "lowmarkafterwawandreh.mark";
+    auto chains = lookupPatterns(layout, lowMarks);
     require(!chains.empty(),
             "Contextual positioning must expose backtrack, input and lookahead witnesses");
     bool applied = false;
