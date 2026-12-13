@@ -8,6 +8,7 @@
 #include "hb-ot-layout-gsub-table.hh"
 #undef max
 #include "Lookup.h"
+#include "LookupList.h"
 #include "OtLayout.h"
 #include "MushafLayout.h"
 #include "MPFont.h"
@@ -949,19 +950,26 @@ digitalkhatt::ByteBuffer OtLayout::getGPOS() {
 
   return gpos_array;
 }
+
+static std::uint16_t checkedLayoutU16(std::size_t value, const char* field) {
+  if (value > std::numeric_limits<std::uint16_t>::max())
+    throw std::runtime_error(std::string(field) + " exceeds 16 bits");
+  return static_cast<std::uint16_t>(value);
+}
+
 digitalkhatt::ByteBuffer OtLayout::getFeatureList(
     const std::map<std::string, std::set<std::uint16_t>>& allFeatures) {
-  std::uint16_t featureCount = allFeatures.size();
+  const auto featureCount = checkedLayoutU16(allFeatures.size(), "FeatureList count");
   digitalkhatt::ByteBuffer featureList;
   digitalkhatt::ByteBuffer features;
   featureList.writeU16(featureCount);  // featureCount
-  uint16_t featureOffset = 2 + 6 * featureCount;
+  std::size_t featureOffset = 2 + 6 * featureCount;
   for (const auto& [featureName, lookupIndexes] : allFeatures) {
     for (int tagIndex = 0; tagIndex < 4; ++tagIndex)
       featureList.writeU8(featureName.at(tagIndex));  // featureTag
-    featureList.writeU16(featureOffset);              // featureOffset
+    featureList.writeU16(checkedLayoutU16(featureOffset, "FeatureList feature offset"));
     features.writeU16(0);                             // featureParams
-    features.writeU16(lookupIndexes.size());          // lookupIndexCount
+    features.writeU16(checkedLayoutU16(lookupIndexes.size(), "Feature lookup count"));
     for (auto lookupIndex : lookupIndexes) features.writeU16(lookupIndex);
     featureOffset += 4 + 2 * lookupIndexes.size();
   }
@@ -993,6 +1001,8 @@ static void forEachTableLookup(const OtLayout& layout, bool gsub, auto visit) {
     if (lookup->isGsubLookup() != gsub || layout.disabledLookupNames().contains(lookup->name)) continue;
     if (!layout.isExtended() && (lookup->type == Lookup::fsmgsub || lookup->type == Lookup::complexChain ||
                                  lookup->type == Lookup::complexPosition)) continue;
+    if (index == std::numeric_limits<std::uint16_t>::max())
+      throw std::runtime_error("Too many lookups in LookupList");
     visit(lookup, index++);
   }
 }
@@ -1017,106 +1027,43 @@ digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup
     }
   }
 
-  auto scriptList = getScriptList(allFeatures.size());
   auto featureList = getFeatureList(allFeatures);
+  auto scriptList = getScriptList(static_cast<int>(allFeatures.size()));
+  constexpr std::uint16_t scriptListOffset = 10;
+  const auto featureListOffset = checkedLayoutU16(scriptListOffset + scriptList.size(), "FeatureList offset");
+  const auto lookupListOffset = checkedLayoutU16(featureListOffset + featureList.size(), "LookupList offset");
 
-  const std::uint16_t scriptListOffset = 10;
-  const std::uint16_t featureListOffset = scriptListOffset + scriptList.size();
-  const std::uint16_t lookupListOffset = featureListOffset + featureList.size();
-  const std::uint16_t lookupCount = lookups.size();
-  std::vector<std::vector<digitalkhatt::ByteBuffer>> serializedLookups;
-  serializedLookups.reserve(lookups.size());
-  std::uint64_t lookupListtotalSize = 2 + 2 * lookupCount;
+  std::vector<digitalkhatt::ot::SerializedLookup> serialized;
+  serialized.reserve(lookups.size());
   for (auto* lookup : lookups) {
-    std::vector<digitalkhatt::ByteBuffer> serializedSubtables;
-    for (auto* subtable : lookup->getSubtables(extended)) {
+    auto& entry = serialized.emplace_back(lookup->name, static_cast<std::uint16_t>(lookup->type),
+                                          lookup->flags, std::nullopt);
+    if (lookup->markGlyphSetIndex != Lookup::NoMarkGlyphSet)
+      entry.markFilteringSet = lookup->markGlyphSetIndex;
+    const auto subtables = lookup->getSubtables(extended);
+    if (subtables.size() > 1) entry.subtables.reserve(subtables.size());
+    for (auto* subtable : subtables) {
       auto parts = !extended && subtable->isConvertible()
                        ? subtable->getConvertedOpenTypeTables()
                        : subtable->getOpenTypeTables(extended);
-      serializedSubtables.insert(
-          serializedSubtables.end(),
-          std::make_move_iterator(parts.begin()),
-          std::make_move_iterator(parts.end()));
+      if (subtables.size() == 1)
+        entry.subtables = std::move(parts);
+      else
+        entry.subtables.insert(entry.subtables.end(), std::make_move_iterator(parts.begin()),
+                               std::make_move_iterator(parts.end()));
     }
-    const auto subtableCount = serializedSubtables.size();
-    if (subtableCount > std::numeric_limits<std::uint16_t>::max()) {
-      throw std::runtime_error("Too many physical subtables in lookup " +
-                               lookup->name);
-    }
-    lookupListtotalSize += 6 + 2 * subtableCount;
-    if (lookup->markGlyphSetIndex != Lookup::NoMarkGlyphSet) lookupListtotalSize += 2;
-    lookupListtotalSize += 8 * subtableCount;
-    const std::uint64_t compactLookupSize =
-        6 + 2 * subtableCount +
-        (lookup->markGlyphSetIndex != Lookup::NoMarkGlyphSet ? 2 : 0) +
-        8 * subtableCount;
-    if (compactLookupSize > std::numeric_limits<std::uint16_t>::max()) {
-      throw std::runtime_error(
-          "Extension wrappers exceed Offset16 in lookup " + lookup->name);
-    }
-    serializedLookups.push_back(std::move(serializedSubtables));
   }
-  const std::uint16_t extensiontype =
-      isgsub ? Lookup::extensiongsub : Lookup::extensiongpos;
 
   digitalkhatt::ByteBuffer root;
-  root.writeU16(1);                  // majorVersion
-  root.writeU16(0);                  // minorVersion
-  root.writeU16(scriptListOffset);   // scriptListOffset
-  root.writeU16(featureListOffset);  // featureListOffset
-  root.writeU16(lookupListOffset);   // lookupListOffset
+  root.writeU16(1);  // majorVersion
+  root.writeU16(0);  // minorVersion
+  root.writeU16(scriptListOffset);
+  root.writeU16(featureListOffset);
+  root.writeU16(lookupListOffset);
   root.append(scriptList);
   root.append(featureList);
-
-  digitalkhatt::ByteBuffer lookupList;
-  digitalkhatt::ByteBuffer lookupsData;
-  digitalkhatt::ByteBuffer subtablesData;
-  lookupList.writeU16(lookupCount);  // lookupCount
-  std::uint32_t lookupOffset = 2 + 2 * lookupCount;
-  std::uint64_t subtablesDataOffset = lookupListtotalSize;
-  for (std::size_t lookupIndex = 0; lookupIndex < lookups.size();
-       ++lookupIndex) {
-    auto* lookup = lookups[lookupIndex];
-    const auto& lookupSubtables = serializedLookups[lookupIndex];
-    digitalkhatt::ByteBuffer lookupTable;
-    digitalkhatt::ByteBuffer extensions;
-    lookupTable.writeU16(extensiontype);           // lookupType
-    lookupTable.writeU16(lookup->flags);           // lookupFlag
-    lookupTable.writeU16(lookupSubtables.size());  // subTableCount
-    uint16_t extensionOffset = 6 + 2 * lookupSubtables.size();
-    if (lookup->markGlyphSetIndex != Lookup::NoMarkGlyphSet) extensionOffset += 2;
-    for (const auto& subtableBytes : lookupSubtables) {
-      lookupTable.writeU16(extensionOffset);
-      extensions.writeU16(1);                                         // extension format
-      extensions.writeU16(static_cast<std::uint16_t>(lookup->type));  // extensionLookupType
-      const std::uint64_t extensionSubtableOffset =
-          lookupOffset + extensionOffset;
-      if (subtablesDataOffset < extensionSubtableOffset ||
-          subtablesDataOffset - extensionSubtableOffset >
-              std::numeric_limits<std::uint32_t>::max()) {
-        throw std::runtime_error(
-            "ExtensionOffset overflow in lookup " + lookup->name);
-      }
-      extensions.writeU32(static_cast<std::uint32_t>(
-          subtablesDataOffset - extensionSubtableOffset));
-      subtablesData.append(subtableBytes);
-      subtablesDataOffset += subtableBytes.size();
-      extensionOffset += 8;
-    }
-    if (lookup->markGlyphSetIndex != Lookup::NoMarkGlyphSet)
-      lookupTable.writeU16(lookup->markGlyphSetIndex);
-    lookupTable.append(extensions);
-    if (lookupOffset > std::numeric_limits<std::uint16_t>::max()) {
-      throw std::runtime_error(
-          "LookupList Offset16 overflow before lookup " + lookup->name);
-    }
-    lookupList.writeU16(static_cast<std::uint16_t>(lookupOffset));
-    lookupOffset += lookupTable.size();
-    lookupsData.append(lookupTable);
-  }
-  lookupList.append(lookupsData);
-  lookupList.append(subtablesData);
-  root.append(lookupList);
+  const std::uint16_t extensionType = isgsub ? Lookup::extensiongsub : Lookup::extensiongpos;
+  digitalkhatt::ot::appendLookupList(root, extensionType, serialized);
   return root;
 }
 OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType)

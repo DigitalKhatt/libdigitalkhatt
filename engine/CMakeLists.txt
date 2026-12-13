@@ -284,6 +284,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/Layout/MushafLayout.cpp
   src/otlayout/Layout/MushafRunOptions.cpp
   src/otlayout/Layout/Lookup.cpp
+  src/otlayout/Layout/LookupList.cpp
   src/otlayout/Layout/LookupPatterns.cpp
   src/otlayout/Layout/OtLayout.cpp
   src/otlayout/Layout/Subtable.cpp
@@ -339,6 +340,10 @@ if(NOT EMSCRIPTEN)
   target_link_libraries(digitalkhatt_pdf PUBLIC digitalkhatt::otlayout PDFHummus::PDFWriter)
 
   if(BUILD_TESTING)
+    add_executable(digitalkhatt_test_lookup_list tests/otlayout/LookupListTest.cpp)
+    target_link_libraries(digitalkhatt_test_lookup_list PRIVATE digitalkhatt::otlayout)
+    add_test(NAME digitalkhatt.lookup_list COMMAND digitalkhatt_test_lookup_list)
+
     add_executable(digitalkhatt_test_mushaf_settings tests/layout/MushafSettingsTest.cpp)
     target_link_libraries(digitalkhatt_test_mushaf_settings PRIVATE digitalkhatt::otlayout)
     add_test(NAME digitalkhatt.mushaf_settings COMMAND digitalkhatt_test_mushaf_settings)
