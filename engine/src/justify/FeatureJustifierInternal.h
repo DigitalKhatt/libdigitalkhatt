@@ -111,8 +111,10 @@ struct JustResultByLine {
   double ayaSpacing;
   double xScale;
   bool isShrink = false;
-  // A value asks the renderer to fit equal spaces using the final shaped advances.
+  // A value asks the renderer to fit spaces using the final shaped advances.
   std::optional<int> minimumStretchSpacing;
+  int simpleStretchBudget = 0;
+  int ayaStretchBudget = 0;
   // Chosen recipe, independent of later widths and spacing adjustments.
   LineJustificationOperation operation = LineJustificationOperation::None;
   double addedSpaceAfterShrink = 0.0;
