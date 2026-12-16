@@ -2091,10 +2091,15 @@ void MarkBaseSubtable::readParameters(const ParameterJsonObject& json) {
 }
 std::optional<Point> MarkBaseSubtable::glyphAnchor(const GlyphVis& glyph,
     const std::string& className, std::string_view role) const {
+  // Joined glyphs often have only cursive anchors. Avoid constructing
+  // lookup-specific names unless there is a mark anchor to match.
+  if (std::none_of(glyph.anchors.begin(), glyph.anchors.end(), [](const auto& entry) {
+        return entry.first.type == GlyphVis::AnchorType::MarkAnchor;
+      })) return std::nullopt;
   const auto find = [&glyph](const std::string& anchorName) -> std::optional<Point> {
-    if (glyph.conatinsAnchor(anchorName, GlyphVis::AnchorType::MarkAnchor))
-      return glyph.getAnchor(anchorName, GlyphVis::AnchorType::MarkAnchor);
-    return std::nullopt;
+    const auto it = glyph.anchors.find({anchorName, GlyphVis::AnchorType::MarkAnchor});
+    if (it == glyph.anchors.end()) return std::nullopt;
+    return it->second.anchor;
   };
   // Explicit incoming groups do not participate in recipient resolution.
   // Legacy precedence is unchanged for glyphs without these names.
@@ -2112,8 +2117,8 @@ std::optional<Point> MarkBaseSubtable::glyphAnchor(const GlyphVis& glyph,
 Point MarkBaseSubtable::getBaseAnchor(std::string baseGlyphName, std::string className, GlyphParameters parameters) {
   auto& markClass = classes[className];
   Point coordinate;
-  if (markClass.baseparameters.contains(baseGlyphName))
-    coordinate = markClass.baseparameters[baseGlyphName];
+  if (const auto it = markClass.baseparameters.find(baseGlyphName); it != markClass.baseparameters.end())
+    coordinate = it->second;
   auto* curr = m_layout->glyphs.at(baseGlyphName).getAlternate(parameters);
   if (const auto anchor = glyphAnchor(*curr, className, "base")) {
     coordinate += *anchor;
@@ -2121,8 +2126,8 @@ Point MarkBaseSubtable::getBaseAnchor(std::string baseGlyphName, std::string cla
     coordinate += *anchor;
   } else if (markClass.basefunction) {
     coordinate = markClass.basefunction(baseGlyphName, className, coordinate, parameters);
-  } else if (markClass.baseanchors.contains(baseGlyphName)) {
-    coordinate += markClass.baseanchors[baseGlyphName];
+  } else if (const auto it = markClass.baseanchors.find(baseGlyphName); it != markClass.baseanchors.end()) {
+    coordinate += it->second;
   }
   return coordinate;
 }
@@ -2139,8 +2144,8 @@ optional<Point> MarkBaseSubtable::getBaseAnchor(std::uint16_t mark_id, std::uint
 Point MarkBaseSubtable::getMarkAnchor(std::string markGlyphName, std::string className, GlyphParameters parameters) {
   auto& markClass = classes[className];
   Point coordinate;
-  if (markClass.markparameters.contains(markGlyphName))
-    coordinate = markClass.markparameters[markGlyphName];
+  if (const auto it = markClass.markparameters.find(markGlyphName); it != markClass.markparameters.end())
+    coordinate = it->second;
   auto* curr = m_layout->glyphs.at(markGlyphName).getAlternate(parameters);
   if (const auto anchor = glyphAnchor(*curr, className, "mark")) {
     coordinate += *anchor;
@@ -2148,8 +2153,8 @@ Point MarkBaseSubtable::getMarkAnchor(std::string markGlyphName, std::string cla
     coordinate += *anchor;
   } else if (markClass.markfunction) {
     coordinate = markClass.markfunction(markGlyphName, className, coordinate, parameters);
-  } else if (markClass.markanchors.contains(markGlyphName)) {
-    coordinate += markClass.markanchors[markGlyphName];
+  } else if (const auto it = markClass.markanchors.find(markGlyphName); it != markClass.markanchors.end()) {
+    coordinate += it->second;
   }
   return coordinate;
 }
