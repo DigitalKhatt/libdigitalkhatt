@@ -3,6 +3,8 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "FeaParser/driver.h"
+#include "FeaParser/feaast.h"
 #include "MPFont.h"
 #include "automedina.h"
 #include "Layout/GlyphVis.h"
@@ -43,6 +45,27 @@ int main(int argc, char** argv) {
     digitalkhatt::project::ProjectGlyphSources::load(project).registerWith(font);
     OtLayout layout(&font, true, false);
     layout.loadLookupFile((project.parent_path() / "features.fea").string());
+    {
+      feayy::FeaContext context(&layout);
+      feayy::Driver driver(context);
+      if (!driver.parse_string(R"(
+          lookup test.explicit {
+            feature mark;
+            pos base [alef.isol] <anchor 10 900> markClass fatha <anchor 0 0> @test;
+            pos base [reh.fina] <anchor 20 800> markClass fatha <anchor 0 0> @test;
+            pos base [alef.isol] <anchor 30 700> markClass fatha <anchor 0 0> @test;
+            pos base [waw.isol] <anchor 40 600> markClass fatha <anchor 0 1> @test;
+          } test.explicit;
+      )")) throw std::runtime_error("Cannot parse explicit anchor test");
+      feayy::LookupDefinitionVisitor visitor(&layout, context);
+      context.lookups.at("test.explicit")->accept(visitor);
+      const auto& parts = layout.lookups.at(layout.lookupsIndexByName.at("test.explicit"))->subtables;
+      if (parts.size() != 3) throw std::runtime_error("Only disjoint bases with identical marks may share a subtable");
+      auto* first = dynamic_cast<MarkBaseSubtable*>(parts.front());
+      if (!first || first->getBaseAnchor("alef.isol", "test", {}) != Point{10, 900} ||
+          first->getBaseAnchor("reh.fina", "test", {}) != Point{20, 800})
+        throw std::runtime_error("Grouped mark-to-base rows lost their individual coordinates");
+    }
     Lookup lookup(&layout);
     lookup.name = "test.anchor.precedence";
     MarkBaseSubtable table(&lookup);

@@ -7,7 +7,9 @@
 #include "feaast.h"
 #include "MPFont.h"
 
+#include <algorithm>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 #include "Subtable.h"
@@ -320,6 +322,47 @@ void LookupDefinitionVisitor::accept(CursiveRule& cursiveRule) {
   }
 }
 
+namespace {
+
+// A sequence of explicit base coordinates for one mark class can share
+// one coverage table. Keep function anchors and mark-to-mark rules separate.
+class ExplicitBaseAnchors final : public MarkBaseSubtable {
+ public:
+  using MarkBaseSubtable::MarkBaseSubtable;
+
+  bool append(ExplicitBaseAnchors& row) {
+    auto& [name, target] = *classes.begin();
+    auto& [otherName, source] = *row.classes.begin();
+    if (name != otherName || target.markCodes != source.markCodes ||
+        target.markanchors != source.markanchors) return false;
+    for (const auto& [glyph, point] : source.baseanchors)
+      if (target.baseanchors.contains(glyph)) return false;
+    target.baseanchors.merge(source.baseanchors);
+    const auto split = sortedBaseCodes.size();
+    sortedBaseCodes.insert(sortedBaseCodes.end(), row.sortedBaseCodes.begin(), row.sortedBaseCodes.end());
+    std::inplace_merge(sortedBaseCodes.begin(), sortedBaseCodes.begin() + split, sortedBaseCodes.end());
+    return true;
+  }
+
+  std::vector<digitalkhatt::ByteBuffer> getOpenTypeTables(bool extended) override {
+    // Width instances can be created after parsing the feature file.
+    // setAnchorTable recovers their coordinates from the same source.
+    if (!extended) {
+      const auto& anchors = classes.begin()->second.baseanchors;
+      for (const auto& [code, name] : m_layout->glyphNamePerCode) {
+        const auto& glyph = m_layout->glyphs.at(name);
+        if (glyph.sourceGlyphCode && anchors.contains(m_layout->glyphNamePerCode.at(*glyph.sourceGlyphCode)))
+          sortedBaseCodes.push_back(code);
+      }
+      std::sort(sortedBaseCodes.begin(), sortedBaseCodes.end());
+      sortedBaseCodes.erase(std::unique(sortedBaseCodes.begin(), sortedBaseCodes.end()), sortedBaseCodes.end());
+    }
+    return MarkBaseSubtable::getOpenTypeTables(extended);
+  }
+};
+
+}  // namespace
+
 void LookupDefinitionVisitor::accept(Mark2BaseRule& mark2BaseRule) {
   if (lookup->type == Lookup::none) {
     lookup->type = mark2BaseRule.type;
@@ -328,9 +371,14 @@ void LookupDefinitionVisitor::accept(Mark2BaseRule& mark2BaseRule) {
   }
 
   int subtableName = lookup->subtables.size() + 1;
-  MarkBaseSubtable* newsubtable = new MarkBaseSubtable(lookup);
+  const auto& rows = *mark2BaseRule.mark2baseclasses;
+  const bool numeric = lookup->type == Lookup::mark2base && rows.size() == 1 &&
+                       rows.front()->baseAnchor->anchortype() == AnchorType::FormatA &&
+                       rows.front()->markAnchor->anchortype() == AnchorType::FormatA;
+  std::unique_ptr<MarkBaseSubtable> table = numeric ? std::make_unique<ExplicitBaseAnchors>(lookup)
+                                                     : std::make_unique<MarkBaseSubtable>(lookup);
+  auto* newsubtable = table.get();
   newsubtable->name = "subtable" + std::to_string(subtableName);
-  lookup->subtables.push_back(newsubtable);
 
   const auto sortedBaseCodes = mark2BaseRule.baseGlyphSet->getSortedCodes(otlayout);
   newsubtable->sortedBaseCodes.assign(sortedBaseCodes.begin(), sortedBaseCodes.end());
@@ -371,6 +419,11 @@ void LookupDefinitionVisitor::accept(Mark2BaseRule& mark2BaseRule) {
 
     newsubtable->classes[className] = newclass;
   }
+  if (numeric && !lookup->subtables.empty()) {
+    auto* previous = dynamic_cast<ExplicitBaseAnchors*>(lookup->subtables.back());
+    if (previous && previous->append(*static_cast<ExplicitBaseAnchors*>(newsubtable))) return;
+  }
+  lookup->subtables.push_back(table.release());
 }
 
 namespace {
