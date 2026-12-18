@@ -139,6 +139,7 @@ def resolve(document, meta, spacing):
                 glyphs.append(dict(index=(l << 8) + i, base=-1, line=l + 1, word=word,
                     name=meta['glyphNames'].get(str(code), f'Glyph {code}') if meta else f'Glyph {code}',
                     cluster=placement['cluster'], code=code, origin=origin, color=placement['color'],
+                    advance=placement['advance'],
                     local=outline, scale=(scale_x, scale_y), contours=contours, box=bounds))
         yield dict(glyphs=glyphs, words=words)
 
@@ -147,6 +148,91 @@ def signature(glyphs):
     # IDs, glyph order, and contour order do not change the rendered ink.
     return sorted((g['color'], tuple(segment for segment in contour))
                   for g in glyphs for contour in g['contours'])
+
+
+def word_alignment(old, new):
+    """Compare positions in each word's unscaled frame, including glyphs fixed on the page."""
+    def frame(group):
+        base = next((g for g in group if g['advance']), group[0] if group else None)
+        return dict(origin=base['origin'], scale=base['scale']) if base else None
+
+    def positions(group, reference):
+        # Keep repeated glyphs in a source cluster distinct. An added mark
+        # must not shift the correspondence of all later letters.
+        counts = collections.Counter()
+        result = {}
+        for g in group:
+            key = (g['cluster'], g['name'])
+            point = tuple(round((x - x0) / scale, 6)
+                          for x, x0, scale in zip(g['origin'], reference['origin'], reference['scale']))
+            result[(*key, counts[key])] = (g, point)
+            counts[key] += 1
+        return result
+
+    before, after = frame(old), frame(new)
+    a, b = positions(old, before), positions(new, after)
+    changes = []
+    maximum = 0
+    for key in dict.fromkeys((*a, *b)):
+        ga, start = a.get(key, (None, None))
+        gb, end = b.get(key, (None, None))
+        if ga and gb:
+            if start == end and ga['local'] == gb['local'] and ga['color'] == gb['color']:
+                continue
+            maximum = max(maximum, math.dist(start, end))
+        changes.append(dict(name=key[1], cluster=key[0], before=start, after=end,
+                            beforeIndex=ga and ga['index'], afterIndex=gb and gb['index']))
+
+    # In RTL a greater distance from the first base to the next means
+    # more space. Compare each boundary separately, even if the two ends
+    # of a word stayed fixed. A different width master can move an origin
+    # without changing the space between the outlines.
+    def pairs(points):
+        return itertools.pairwise(k for k, (g, _) in points.items() if g['advance'])
+
+    spacing = []
+    new_pairs = set(pairs(b))
+    for i, j in pairs(a):
+        if (i, j) not in new_pairs or any(a[k][0]['local'] != b[k][0]['local'] for k in (i, j)):
+            continue
+        start, end = (round(points[i][1][0] - points[j][1][0], 6) for points in (a, b))
+        if start != end:
+            spacing.append(dict(first=i[1], second=j[1], cluster=i[0], nextCluster=j[0],
+                                before=start, after=end, delta=round(end - start, 6)))
+    return dict(before=before, after=after, changes=changes, maximumMovement=maximum, spacing=spacing)
+
+
+def glyph_combinations(old, new):
+    """Describe local ink changes without including the rest of a translated word.
+
+    DKLY records positioning, not lookup history. Group zero-advance marks
+    with the preceding body and compare relative origins in font units.
+    """
+    def names(group):
+        return ' '.join(g['name'] for g in group)
+
+    def relative(group, i, j):
+        a, b = group[i], group[j]
+        return tuple(round((y - x) / (scale or 1), 4)
+                     for x, y, scale in zip(a['origin'], b['origin'], a['scale']))
+
+    if [g['name'] for g in old] != [g['name'] for g in new]:
+        return [f"{names(old) or '∅'} → {names(new) or '∅'}"]
+    starts = [i for i, g in enumerate(new) if not i or g['advance'] or old[i]['advance']]
+    ends = starts[1:] + [len(new)]
+    pairs = []
+    covered = set()
+    for i, j, end in zip(starts, starts[1:], ends[1:]):
+        if relative(old, i, j) != relative(new, i, j):
+            pairs.append(names(new[i:end]))
+            covered.update((i, j))
+    for i, end in zip(starts, ends):
+        if i not in covered and any(
+                relative(old, i, j) != relative(new, i, j)
+                or old[j]['local'] != new[j]['local'] or old[j]['color'] != new[j]['color']
+                for j in range(i, end)):
+            pairs.append(names(new[i:end]))
+    return list(dict.fromkeys(pairs)) or ['Whole word movement or scaling']
 
 
 def compare(before, after, context=True):
@@ -191,11 +277,13 @@ def compare(before, after, context=True):
             # with nearby ink on adjacent lines rather than whole repeated lines.
             left = min(g['box'][0] for g in old + new) - 400
             right = max(g['box'][2] for g in old + new) + 400
-            neighbors = lambda record: [{k: v for k, v in g.items() if k != 'local'}
+            neighbors = lambda record: [{k: v for k, v in g.items() if k not in ('local', 'advance')}
                 for g in record['glyphs'] if abs(g['line'] - line) <= 1
                 and g['box'][2] >= left and g['box'][0] <= right]
             cases.append(dict(page=p + 1, line=line, word=word, text=b['words'].get((line, word), a['words'].get((line, word), '')),
-                changes=changes, maximumMovement=maximum, outlineChanged=outline_changed,
+                combinations=glyph_combinations(old, new), changes=changes,
+                alignment=word_alignment(old, new) if word else None,
+                maximumMovement=maximum, outlineChanged=outline_changed,
                 structureChanged=structure_changed, regression=False,
                 changedIndices=sorted(changed_indices),
                 before=neighbors(a) if context else [], after=neighbors(b) if context else [], findings={}))
@@ -214,6 +302,15 @@ def write_report(cases, summary, output_dir, viewer=True):
         for c in cases:
             for g in c['changes']:
                 writer.writerow([c['page'], c['line'], c['word'], c['text'], g['name'], g['kind'], g['x'], g['y']])
+    if summary.get('configuration', {}).get('wordLabels'):
+        with (output_dir / 'spacing.csv').open('w', newline='', encoding='utf-8-sig') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['page', 'line', 'word', 'text', 'first', 'second', 'cluster', 'next_cluster',
+                             'before_fu', 'after_fu', 'delta_fu'])
+            for c in cases:
+                for gap in c['alignment']['spacing']:
+                    writer.writerow([c['page'], c['line'], c['word'], c['text'], gap['first'], gap['second'],
+                                     gap['cluster'], gap['nextCluster'], gap['before'], gap['after'], gap['delta']])
     if not viewer:
         return
     (output_dir / 'changes.json').write_text(json.dumps(cases, ensure_ascii=False, separators=(',', ':')))
