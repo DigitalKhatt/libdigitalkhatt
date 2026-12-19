@@ -25,7 +25,9 @@ inline bool contains(std::u16string_view text, char16_t character) {
 }
 
 // "sk01" .. "sk20": the shrink features, applied whole-line in order.
+inline constexpr int kShrinkFeatureCount = 20;
 std::string shrinkFeatureName(int index);
+bool hasShrinkFeatures(hb_face_t* face);
 
 // Splits the line into words at spaces and words into joining subwords,
 // recording where the bases are.  Every policy addresses glyphs through the

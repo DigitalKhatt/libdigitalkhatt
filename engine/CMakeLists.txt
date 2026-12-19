@@ -125,6 +125,10 @@ if(BUILD_TESTING)
   target_compile_features(digitalkhatt_test_page_policy PRIVATE cxx_std_20)
   target_link_libraries(digitalkhatt_test_page_policy PRIVATE digitalkhatt_justify)
   add_test(NAME digitalkhatt.page_policy COMMAND digitalkhatt_test_page_policy)
+
+  add_executable(digitalkhatt_test_shrink_features tests/justify/ShrinkFeaturesTest.cpp)
+  target_link_libraries(digitalkhatt_test_shrink_features PRIVATE digitalkhatt_justify)
+  add_test(NAME digitalkhatt.shrink_features COMMAND digitalkhatt_test_shrink_features)
 endif()
 
 

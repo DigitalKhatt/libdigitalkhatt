@@ -53,6 +53,31 @@ std::string shrinkFeatureName(int index) {
   return stream.str();
 }
 
+bool hasShrinkFeatures(hb_face_t* face) {
+  // Fonts at different scales share the face. Reloading the features creates
+  // a new face, so its answer cannot be inherited from the previous layout.
+  static hb_user_data_key_t key{};
+  static bool present = true, absent = false;
+  if (auto* cached = hb_face_get_user_data(face, &key))
+    return *static_cast<const bool*>(cached);
+
+  for (hb_tag_t table : {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS}) {
+    unsigned count = hb_ot_layout_table_get_feature_tags(face, table, 0, nullptr, nullptr);
+    if (!count) continue;
+    vector<hb_tag_t> tags(count);
+    hb_ot_layout_table_get_feature_tags(face, table, 0, &count, tags.data());
+    for (int i = 1; i <= kShrinkFeatureCount; ++i) {
+      const auto tag = hb_tag_from_string(shrinkFeatureName(i).c_str(), 4);
+      if (std::find(tags.begin(), tags.end(), tag) != tags.end()) {
+        hb_face_set_user_data(face, &key, &present, nullptr, false);
+        return true;
+      }
+    }
+  }
+  hb_face_set_user_data(face, &key, &absent, nullptr, false);
+  return false;
+}
+
 LineTextInfo analyzeLineForJust(TextString lineText) {
   if (bases.size() == 0) {
     initBases();

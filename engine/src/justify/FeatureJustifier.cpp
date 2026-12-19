@@ -921,7 +921,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
 
     } else {
       if (justOption.shrinkType == ShrinkType::Test) {
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < runtime::kShrinkFeatureCount; i++) {
           result.globalFeatures.push_back({.name = shrinkFeatureName(i + 1), .value = 1});
         }
 
@@ -930,8 +930,12 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
         vector<hb_feature_t> features;
         vector<TextFontFeatures> prefix;
 
+        // Only skip the measurements. Standard shrinking still preserves
+        // shaped space advances and scales any remaining overflow below.
+        const int limit = currentLineWidth > desiredWidth && runtime::hasShrinkFeatures(hb_font_get_face(font))
+                              ? runtime::kShrinkFeatureCount : 0;
         int shrinkFeatureIndex = 1;
-        while (currentLineWidth > desiredWidth && shrinkFeatureIndex <= 20) {
+        while (currentLineWidth > desiredWidth && shrinkFeatureIndex <= limit) {
           auto featureName = shrinkFeatureName(shrinkFeatureIndex);
           prefix.push_back({featureName, 1});
           features.push_back({hb_tag_from_string(featureName.c_str(), static_cast<int>(featureName.size())),
