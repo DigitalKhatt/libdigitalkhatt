@@ -1066,7 +1066,12 @@ digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup
   digitalkhatt::ot::appendLookupList(root, extensionType, serialized);
   return root;
 }
+static Automedina* loadFontPlugin(OtLayout* layout, MPFont* font, bool extended);
+
 OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType)
+    : OtLayout(font, extended, generateVariableOpenType, loadFontPlugin) {}
+
+OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType, FontFactory createFontPlugin)
     : fsmDriver{*this}, justTable{this}, font{font}, isOTVar{generateVariableOpenType} {
   this->extended = extended;
   // Native bindings use dense storage slots even when the MetaPost suffix is
@@ -1085,6 +1090,18 @@ OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType)
 
   dirty = true;
 
+  automedina = createFontPlugin ? createFontPlugin(this, font, extended) : nullptr;
+  if (!automedina)
+    throw std::runtime_error("Could not create font plugin");
+  collectGlyphRanges();
+  nuqta();
+
+  toOpenType = new ToOpenType(this);
+
+  toOpenType->populateGlyphs();
+}
+
+static Automedina* loadFontPlugin(OtLayout* layout, MPFont* font, bool extended) {
   const std::filesystem::path fontPath = font->projectFile();
 #ifdef NDEBUG
   constexpr std::string_view debugPostfix = "";
@@ -1114,24 +1131,19 @@ OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType)
     throw std::runtime_error("could not load the dynamic library " + ff +
                              ": " + error);
   } else {
-    typedef Automedina* (*f_funci)(OtLayout* layout, MPFont* font, bool extended);
-    f_funci funci = (f_funci)dlsym(slhandle, "font_create");
+    auto funci = reinterpret_cast<OtLayout::FontFactory>(dlsym(slhandle, "font_create"));
     if (!funci) {
       std::cout << "could not locate the function" << std::endl;
       throw std::runtime_error("could not locate the function");
     }
-    automedina = funci(this, font, extended);
+    auto* automedina = funci(layout, font, extended);
     if (!automedina) {
       throw std::runtime_error("font_create failed for " + ff);
     }
+    return automedina;
   }
-  collectGlyphRanges();
-  nuqta();
-
-  toOpenType = new ToOpenType(this);
-
-  toOpenType->populateGlyphs();
 }
+
 void OtLayout::collectGlyphRanges() {
   struct Entry { const GlyphVis* glyph; ValueLimits limits; };
   std::vector<Entry> shipped;

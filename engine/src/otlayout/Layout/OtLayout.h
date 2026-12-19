@@ -208,6 +208,9 @@ class OtLayout {
 
   OtLayout(MPFont* font, bool extended,
            bool generateVariableOpenType = false);
+  // Single-font hosts can link the same factory that plugins export as font_create.
+  using FontFactory = Automedina* (*)(OtLayout*, MPFont*, bool);
+  OtLayout(MPFont* font, bool extended, bool generateVariableOpenType, FontFactory createFontPlugin);
   ~OtLayout();
 
   void loadLookupFile(std::string fileName);
