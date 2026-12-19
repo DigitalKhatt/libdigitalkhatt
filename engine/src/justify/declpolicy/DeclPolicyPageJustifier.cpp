@@ -193,7 +193,8 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
 
   digitalkhatt::PageTajweedResult tajweedResults(lines.size());
   if (tajweedColor) {
-    digitalkhatt::tajweed::TajweedService tajweedService;
+    // The patterns are fixed. Each thread needs its own PCRE2 match data.
+    thread_local digitalkhatt::tajweed::TajweedService tajweedService;
     tajweedResults = tajweedService.applyTajweedByPage(lines, mushafLayout.find("indopak") != std::string::npos);
   }
   vector<LineLayoutInfo> page;

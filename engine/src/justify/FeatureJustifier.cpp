@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <map>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -102,7 +103,7 @@ struct SubWordsMatch {
   vector<vector<Regex16Match>> matches;
 };
 
-static SubWordsMatch matchSubWords(const WordInfo& wordInfo, const vector<Regex16>& regExprs) {
+static SubWordsMatch matchSubWords(const WordInfo& wordInfo, std::span<const Regex16> regExprs) {
   SubWordsMatch result;
 
   for (int subIndex = 0; subIndex < static_cast<int>(wordInfo.subwords.size()); subIndex++) {
@@ -528,7 +529,7 @@ static bool applyKashidasSubWords(
   auto& wordInfos = lineTextInfo.wordInfos;
   vector<SubWordsMatch> matchresult;
 
-  vector<Regex16> regExprs;
+  std::span<const Regex16> regExprs;
   switch (type) {
     case StretchType::Beh:
       regExprs = regexBeh;
@@ -981,8 +982,8 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
   digitalkhatt::PageTajweedResult tajweedResults(lines.size());
 
   if (tajweedColor) {
-    // digitalkhatt::TajweedService tajweedService;
-    digitalkhatt::tajweed::TajweedService tajweedService;
+    // The patterns are fixed. Each thread needs its own PCRE2 match data.
+    thread_local digitalkhatt::tajweed::TajweedService tajweedService;
     tajweedResults = tajweedService.applyTajweedByPage(lines, mushafLayout.find("indopak") != std::string::npos);
   }
 

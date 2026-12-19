@@ -298,7 +298,37 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
   // Supplying the source line preserves Arabic joining across a cut. Clusters
   // and feature ranges are relative to the source, including for an RTL run.
   hb_buffer_add_utf16(buffer, reinterpret_cast<const uint16_t*>(text.data()), static_cast<int>(text.size()), start, length);
-  hb_shape(font, buffer, features.data(), features.size());
+  // The OpenType planner sorts by tag and sizes each mask for the
+  // largest local value. Reuse plans across different assignments, but
+  // always execute the original ranges, including overlapping ones.
+  const auto global = [](const hb_feature_t& f) {
+    return f.start == HB_FEATURE_GLOBAL_START && f.end == HB_FEATURE_GLOBAL_END;
+  };
+  if (features.size() < 2 || std::all_of(features.begin(), features.end(), global)) {
+    hb_shape(font, buffer, features.data(), features.size());
+    return;
+  }
+
+  vector<hb_feature_t> key;
+  key.reserve(features.size());
+  for (const auto& feature : features) {
+    auto it = std::lower_bound(key.begin(), key.end(), feature.tag,
+        [](const hb_feature_t& entry, hb_tag_t tag) { return entry.tag < tag; });
+    if (it == key.end() || it->tag != feature.tag) {
+      key.insert(it, feature);
+    } else if (global(*it) || global(feature)) {
+      // Repeated global settings and local overrides are order-dependent.
+      hb_shape(font, buffer, features.data(), features.size());
+      return;
+    } else {
+      it->value = std::max(it->value, feature.value);
+    }
+  }
+  unsigned count = 0;
+  const int* coords = hb_font_get_var_coords_normalized(font, &count);
+  auto* plan = hb_shape_plan_create_cached2(hb_font_get_face(font), &savedprops, key.data(), key.size(), coords, count, nullptr);
+  hb_shape_plan_execute(plan, font, buffer, features.data(), features.size());
+  hb_shape_plan_destroy(plan);
 }
 
 hb_buffer_t* shape(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
