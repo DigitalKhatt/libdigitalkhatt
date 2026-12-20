@@ -1,8 +1,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
+#include "hb-font.hh"
 #include "FeaParser/driver.h"
 #include "FeaParser/feaast.h"
 #include "MPFont.h"
@@ -65,6 +67,35 @@ int main(int argc, char** argv) {
       if (!first || first->getBaseAnchor("alef.isol", "test", {}) != Point{10, 900} ||
           first->getBaseAnchor("reh.fina", "test", {}) != Point{20, 800})
         throw std::runtime_error("Grouped mark-to-base rows lost their individual coordinates");
+
+      layout.getGPOS();
+      hb_cursive_anchor_context_t request{};
+      request.type = hb_cursive_anchor_context_t::mark;
+      request.lookup_index = layout.gposlookupsIndexByName.at("test.explicit");
+      request.glyph_id = layout.glyphCodePerName.at("fatha");
+      request.base_glyph_id = layout.glyphCodePerName.at("alef.isol");
+      using Font = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
+      Font page(layout.createPageFont(1, true, true), hb_font_destroy);
+      int calls = 0;
+      auto& group = first->classes.at("test");
+      group.markfunction = [&](std::string, std::string, Point adjust, GlyphParameters p) {
+        ++calls;
+        return Point{int(p.lefttatweel * 8), 0} + adjust;
+      };
+      auto origin = [&](double width) {
+        hb_glyph_info_t info{};
+        layout.setGlyphParameters(info, {.lefttatweel = width});
+        request.instance_id = info.instance_id;
+        hb_position_t x, y;
+        if (!page->get_cursive_anchor(&request, &x, &y)) throw std::runtime_error("Missing mark origin");
+        return x;
+      };
+      if (origin(0.375) != 3 || origin(0.625) != 5 || origin(0.375) != 3 || calls != 2)
+        throw std::runtime_error("Only identical mark instances should reuse an origin");
+      group.markparameters["fatha"] = Point{10, 0};
+      page.reset(layout.createPageFont(1, false, true));
+      if (origin(0.375) != 13) throw std::runtime_error("A new page must see edited mark origins");
+      group.markfunction = {};
     }
     Lookup lookup(&layout);
     lookup.name = "test.anchor.precedence";

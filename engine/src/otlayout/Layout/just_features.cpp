@@ -26,7 +26,7 @@ class QtOtLayoutFontProvider final : public digitalkhatt::justify::FeatureJustif
   }
 
   hb_font_t* createFont(double scale, bool newFace) override {
-    return layout_.createFont(scale, newFace, true);
+    return layout_.createPageFont(scale, newFace, true);
   }
   int scaleBy() const override { return OtLayout::SCALEBY; }
   int topSpace() const override { return layout_.topSpace(); }

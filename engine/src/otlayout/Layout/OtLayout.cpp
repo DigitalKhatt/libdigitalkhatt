@@ -34,6 +34,8 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -482,6 +484,13 @@ static void get_glyph_h_advances_custom(hb_font_t* font, void* font_data,
   }
 }
 
+namespace {
+// The instance ID includes all axes. The subtable selects the mark class
+// and adjustments, and the virtual resolver can also depend on the base.
+using MarkOrigins = std::map<std::tuple<Subtable*, hb_codepoint_t, hb_codepoint_t, std::uint32_t>, Point>;
+hb_user_data_key_t markOriginsKey;
+}
+
 static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
                                     hb_cursive_anchor_context_t* context,
                                     hb_position_t* x,
@@ -535,36 +544,25 @@ static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
     }
 
   } else if (lookupTable->type == Lookup::mark2base || lookupTable->type == Lookup::mark2mark) {
-    MarkBaseSubtable* subtableTable = static_cast<MarkBaseSubtable*>(subtable);
-
-    // A mark's own parameters must be normalized using the mark, not its base.
-    const auto parameterGlyph = context->type == hb_cursive_anchor_context_t::mark ? context->glyph_id : context->base_glyph_id;
-    auto parameters = layout->glyphParameters(parameterGlyph, context->instance_id);
-
-    if (context->type == hb_cursive_anchor_context_t::base) {
-      auto anchor = subtableTable->getBaseAnchor(context->glyph_id, context->base_glyph_id, parameters);
-      if (anchor) {
-        *x = anchor->x();
-        *y = anchor->y();
-
-        return true;
-      } else {
-        *x = 0;
-        *y = 0;
-      }
-
-    } else if (context->type == hb_cursive_anchor_context_t::mark) {
-      auto anchor = subtableTable->getMarkAnchor(context->glyph_id, context->base_glyph_id, parameters);
-      if (anchor) {
-        *x = anchor->x();
-        *y = anchor->y();
-
-        return true;
-      } else {
-        *x = 0;
-        *y = 0;
-      }
+    auto* table = static_cast<MarkBaseSubtable*>(subtable);
+    const bool isMark = context->type == hb_cursive_anchor_context_t::mark;
+    if (!isMark && context->type != hb_cursive_anchor_context_t::base) return false;
+    const auto mark = context->glyph_id;
+    const auto base = context->base_glyph_id;
+    auto* origins = isMark ? static_cast<MarkOrigins*>(hb_font_get_user_data(font, &markOriginsKey)) : nullptr;
+    const auto key = std::tuple{subtable, mark, base, context->instance_id};
+    std::optional<Point> anchor;
+    if (origins) {
+      if (auto it = origins->find(key); it != origins->end()) anchor = it->second;
     }
+    if (!anchor) {
+      const auto parameters = layout->glyphParameters(isMark ? mark : base, context->instance_id);
+      anchor = isMark ? table->getMarkAnchor(mark, base, parameters) : table->getBaseAnchor(mark, base, parameters);
+      if (origins && anchor) origins->emplace(key, *anchor);
+    }
+    *x = anchor ? anchor->x() : 0;
+    *y = anchor ? anchor->y() : 0;
+    return anchor.has_value();
   } else if (lookupTable->type == Lookup::pairadjustment && context->type == hb_cursive_anchor_context_t::pair) {
     PairAdjustmentSubtable* subtableTable = static_cast<PairAdjustmentSubtable*>(subtable);
     subtableTable->getPairValue(context);
@@ -1487,6 +1485,17 @@ hb_font_t* OtLayout::createFont(double emScale, bool newFace, bool nativePositio
   return subfont;
 }
 
+hb_font_t* OtLayout::createPageFont(double scale, bool newFace, bool nativePositioning) {
+  auto* font = createFont(scale, newFace, nativePositioning);
+  // Page shaping has a fixed design. A new page or an editor preview must
+  // resolve anchors again, even when it shares the same HarfBuzz face.
+  auto origins = std::make_unique<MarkOrigins>();
+  if (hb_font_set_user_data(font, &markOriginsKey, origins.get(),
+                            [](void* p) { delete static_cast<MarkOrigins*>(p); }, false))
+    origins.release();
+  return font;
+}
+
 std::uint16_t OtLayout::addMarkSet(std::vector<std::uint16_t> list) {
   std::uint16_t index = markGlyphSets.size();
 
@@ -2136,7 +2145,7 @@ std::vector<LineLayoutInfo> OtLayout::justifyPage(double emScale, int pageWidth,
 
   std::vector<LineLayoutInfo> page;
   hb_buffer_t* buffer = hb_buffer_create();
-  hb_font_t* shapefont = createFont(1, newFace, !useNormAxisValues);
+  hb_font_t* shapefont = createPageFont(1, newFace, !useNormAxisValues);
   int currentyPos = topSpace() << OtLayout::SCALEBY;
 
   hb_segment_properties_t props{};
@@ -3164,12 +3173,6 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
     sourceGlyph = &source->second;
   }
 
-  const auto sourceCode = glyphCodePerName.find(sourceGlyph->name);
-  if (sourceCode == glyphCodePerName.end())
-    throw std::runtime_error("Source glyph code not found for " +
-                             sourceGlyph->name);
-  const auto stableSourceCode = sourceCode->second;
-
   if (parameters.size() > axisRegistry.axes().size())
     throw std::invalid_argument("Glyph parameters have an unregistered axis");
   for (digitalkhatt::GlyphAxisId axis = 0; axis < parameters.size(); ++axis)
@@ -3194,6 +3197,12 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
     // Tatweel coordinates have no effect on a glyph that is not expandable.
     return sourceGlyph;
   }
+
+  const auto sourceCode = glyphCodePerName.find(sourceGlyph->name);
+  if (sourceCode == glyphCodePerName.end())
+    throw std::runtime_error("Source glyph code not found for " +
+                             sourceGlyph->name);
+  const auto stableSourceCode = sourceCode->second;
 
   const auto findCached = [&](auto& cache) -> GlyphVis* {
     const auto glyphsForSource = cache.find(stableSourceCode);

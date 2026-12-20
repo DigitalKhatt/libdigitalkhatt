@@ -13,6 +13,7 @@
 #include <deque>
 #include <hb-ot-layout-common.hh>
 #include <iostream>
+#include <ranges>
 #include <set>
 #include <unordered_map>
 
@@ -115,6 +116,7 @@ digitalkhatt::ByteBuffer makeCoverage(
   format1 << (std::uint16_t)1
           << static_cast<std::uint16_t>(sortedGlyphs.size());
   for (auto glyph : sortedGlyphs) format1 << glyph;
+  if (sortedGlyphs.size() <= 3) return format1;
 
   struct Range {
     std::uint16_t first;
@@ -2574,63 +2576,24 @@ digitalkhatt::ByteBuffer ChainingSubtable::getOpenTypeTable(bool extended) {
     records << record.position << static_cast<std::uint16_t>(found->second);
   }
 
-  std::uint16_t backtrackGlyphCount = compiledRule.backtrack.size();
-  std::uint16_t inputGlyphCount = compiledRule.input.size();
-  std::uint16_t lookaheadGlyphCount = compiledRule.lookahead.size();
-  std::uint16_t substitutionCount = records.size() / 4;
+  // Format 3 stores the format ID, four counts, a 16-bit offset per coverage and the lookup records.
+  const auto coverageCount = compiledRule.backtrack.size() + compiledRule.input.size() + compiledRule.lookahead.size();
+  const auto coverageStart = 2 * (5 + coverageCount) + records.size();
+  const auto appendCoverages = [&](const auto& sequence) {
+    root.writeU16(static_cast<std::uint16_t>(sequence.size()));
+    for (const auto& set : sequence) {
+      std::vector<std::uint16_t> codes(set.begin(), set.end());
+      std::sort(codes.begin(), codes.end());
+      root.writeU16(static_cast<std::uint16_t>(coverageStart + coverages.size()));
+      coverages.append(makeCoverage(codes));
+    }
+  };
 
-  std::uint16_t beginoffsets = 2 + 2 * (3 + backtrackGlyphCount + inputGlyphCount + lookaheadGlyphCount) + 2 + 4 * substitutionCount;
-
-  root << std::uint16_t(3);
-  root << backtrackGlyphCount;
-
-  for (int i = backtrackGlyphCount - 1; i >= 0; i--) {
-    auto set = compiledRule.backtrack.at(i);
-    std::vector<std::uint16_t> coveargeVector(set.begin(), set.end());
-    std::sort(coveargeVector.begin(), coveargeVector.end());
-
-    std::uint16_t coverageSize = coveargeVector.size();
-
-    coverages << std::uint16_t(1) << coverageSize;
-    for (std::uint16_t glyph : coveargeVector) coverages << glyph;
-
-    root << beginoffsets;
-    beginoffsets += (2 + 2 + 2 * coverageSize);
-  }
-
-  root << inputGlyphCount;
-
-  for (int i = 0; i < inputGlyphCount; i++) {
-    auto set = compiledRule.input.at(i);
-    std::vector<std::uint16_t> coveargeVector(set.begin(), set.end());
-    std::sort(coveargeVector.begin(), coveargeVector.end());
-
-    std::uint16_t coverageSize = coveargeVector.size();
-
-    coverages << std::uint16_t(1) << coverageSize;
-    for (std::uint16_t glyph : coveargeVector) coverages << glyph;
-
-    root << beginoffsets;
-    beginoffsets += (2 + 2 + 2 * coverageSize);
-  }
-
-  root << lookaheadGlyphCount;
-
-  for (int i = 0; i < lookaheadGlyphCount; i++) {
-    auto set = compiledRule.lookahead.at(i);
-    std::vector<std::uint16_t> coveargeVector(set.begin(), set.end());
-    std::sort(coveargeVector.begin(), coveargeVector.end());
-
-    std::uint16_t coverageSize = coveargeVector.size();
-
-    coverages << std::uint16_t(1) << coverageSize;
-    for (std::uint16_t glyph : coveargeVector) coverages << glyph;
-
-    root << beginoffsets;
-    beginoffsets += (2 + 2 + 2 * coverageSize);
-  }
-
-  root << substitutionCount;
+  root.writeU16(3);
+  appendCoverages(compiledRule.backtrack | std::views::reverse);
+  appendCoverages(compiledRule.input);
+  appendCoverages(compiledRule.lookahead);
+  root.writeU16(static_cast<std::uint16_t>(records.size() / 4));
   root.append(records);
   root.append(coverages);
 

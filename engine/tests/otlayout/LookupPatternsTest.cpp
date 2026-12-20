@@ -52,6 +52,27 @@ int main(int argc, char** argv) {
     const std::string markLookup = layout.lookupsIndexByName.contains("marks")
         ? "marks" : "defaultmarkposition";
     {
+      Lookup lookup(&layout);
+      lookup.type = Lookup::chainingpos;
+      ChainingSubtable chain(&lookup);
+      chain.compiledRule.backtrack = {{9}, {1, 2, 3, 4, 5}};
+      chain.compiledRule.input = {{7, 11}};
+      chain.compiledRule.lookahead = {{15, 16, 17, 18}};
+      const auto bytes = chain.getOpenTypeTable(true);
+      auto word = [&](std::size_t at) {
+        require(at + 2 <= bytes.size(), "Contextual coverage offset outside subtable");
+        return (bytes.data()[at] << 8) | bytes.data()[at + 1];
+      };
+      // Backtrack is stored nearest first. Each offset must account for
+      // the actual size of all preceding ranges and individual glyph lists.
+      const auto nearest = word(4), farthest = word(6), input = word(10), next = word(14);
+      require(word(nearest) == 2 && word(nearest + 4) == 1 && word(nearest + 6) == 5 &&
+              word(farthest) == 1 && word(farthest + 4) == 9 &&
+              word(input) == 1 && word(input + 6) == 11 &&
+              word(next) == 2 && word(next + 4) == 15 && word(next + 6) == 18,
+              "Mixed list and range coverages must preserve contextual glyph order");
+    }
+    {
       bool released = false;
       static hb_user_data_key_t key;
       auto* previewFont = layout.createFont(1, true);
