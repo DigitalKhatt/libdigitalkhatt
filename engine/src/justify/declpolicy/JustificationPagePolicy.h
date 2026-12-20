@@ -10,6 +10,7 @@ bool pageMeasuresLine(const PageJustificationPolicy& policy, const LineToJustify
 struct PageTextFrame {
   int width;
   int rightOffset;
+  bool adaptive = false;
 };
 // Natural widths and the reference frame are in page space. Absolute margin
 // bounds or relative per-side adjustments use physical font units, independent
@@ -19,6 +20,6 @@ double pageFontRatio(const PageJustificationPolicy& policy, JustStyle style, std
 const PageLineRule& pageLineRule(const PageJustificationPolicy& policy, const LineToJustify& line);
 const PageRenderRule& pageRenderRule(const PageJustificationPolicy& policy, JustStyle style);
 double pageLineEmScale(const PageRenderRule& rule, double emScale, double pageRatio, runtime::JustResultByLine& result);
-void finishPageLine(const PageRenderRule& rule, const runtime::JustResultByLine& result, LineLayoutInfo& line);
+void finishPageLine(const PageRenderRule& rule, const runtime::JustResultByLine& result, PageTextFrame frame, LineJustification alignment, LineLayoutInfo& line);
 
 }  // namespace digitalkhatt::justify::decl

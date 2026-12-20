@@ -903,7 +903,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
           result.globalFeatures.push_back({.name = shrinkFeatureName(i + 1), .value = 1});
         }
 
-        result.isShrink = true;
+        result.preserveShapedSpaces = true;
       } else if (justOption.shrinkType == ShrinkType::Standard) {
         vector<hb_feature_t> features;
         vector<TextFontFeatures> prefix;
@@ -936,7 +936,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
         } else {
           result.xScale = desiredWidth / currentLineWidth;
         }
-        result.isShrink = true;
+        result.preserveShapedSpaces = true;
       } else {
         result.xScale = desiredWidth / currentLineWidth;
       }
@@ -1050,7 +1050,10 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
       hb_font_set_variation(shapeFont, HB_TAG('S', 'C', 'L', 'X'), justResultByLine.sclxAxis);
     }
 
-    auto lineLayoutInfo = shapeLine(layout_, line.width, pageWidth, lineTextInfo, justResultByLine, tajweedColor, lineFontScale, shapeFont, line.lineJustification, currentyPos, tajweedResults[lineIdx]);
+    auto lineLayoutInfo = shapeLine(layout_, line.width, lineTextInfo, justResultByLine, tajweedColor, lineFontScale, shapeFont, currentyPos, tajweedResults[lineIdx]);
+    // Historical replay centers before applying the legacy output transform.
+    if (line.lineJustification == LineJustification::Center)
+      lineLayoutInfo.xstartposition = static_cast<int>((pageWidth - lineLayoutInfo.renderedWidth()) / 2);
     lineLayoutInfo.type = line.lineType;
 
     if (newFont) {

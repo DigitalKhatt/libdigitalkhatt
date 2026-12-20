@@ -97,8 +97,13 @@ int main() {
   const std::vector<LinePolicyStep> balanceOnly{compileLinePolicyStep({.operation = "balance"}, false)};
   auto scopedResult = executeLineJustificationPolicy({}, balanceOnly, {1000, 1200, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::Shrink, "shrink recipe is recorded even without a glyph-action stage");
-  scopedResult = executeLineJustificationPolicy({}, {}, {1200, 1000, 100, 0, 0}, backend);
-  ok &= expect(scopedResult.operation == LineJustificationOperation::Stretch, "stretch recipe is retained even if no stage changes the glyphs");
+  scopedResult = executeLineJustificationPolicy({}, balanceOnly, {1200, 1000, 100, 2, 1}, backend);
+  ok &= expect(scopedResult.operation == LineJustificationOperation::None && near(scopedResult.xScale, 1.2) &&
+                   scopedResult.preserveShapedSpaces && scopedResult.fitRenderedWidth && !scopedResult.minimumStretchSpacing &&
+                   scopedResult.globalFeatures.empty() && backend.trials.empty() && backend.glyphCalls == 0,
+               "stretch none leaves glyphs and spaces untouched and passes the ratio to page fitting");
+  scopedResult = executeLineJustificationPolicy({}, balanceOnly, {1200, 0, 100, 0, 0}, backend);
+  ok &= expect(scopedResult.xScale == 1, "stretch none handles empty lines");
   scopedResult = executeLineJustificationPolicy({}, {}, {1000, 1000, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::None, "exact-fit lines have no stretch or shrink operation");
   ok &= expect(near(quantizeProportionalParameter(3.141, 0, 20, 16), 3.125), "default proportional grid rounds expansion downward to a sixteenth");
@@ -177,7 +182,7 @@ int main() {
   backend = {};
   backend.glyphGain = -100;
   result = executeWith(stretch, pooledShrink, {900, 1000, 100, 1, 1}, backend);
-  ok &= expect(backend.glyphCalls == 1 && backend.glyphInput == 1000 && result.isShrink && result.xScale == 1 && result.simpleSpacing == 100,
+  ok &= expect(backend.glyphCalls == 1 && backend.glyphInput == 1000 && result.preserveShapedSpaces && result.xScale == 1 && result.simpleSpacing == 100,
                "shrink stages preserve shaped spaces and skip subsequent stages at the target");
   backend = {};
   backend.glyphGain = -50;
@@ -186,14 +191,14 @@ int main() {
                "successive shrink stages receive the accepted current width before balance");
   backend = {};
   result = executeWith(stretch, pooledShrink, {1000, 1000, 100, 1, 1}, backend);
-  ok &= expect(backend.glyphCalls == 0 && result.isShrink, "exact-width shrink stages do not run");
+  ok &= expect(backend.glyphCalls == 0 && result.preserveShapedSpaces, "exact-width shrink stages do not run");
 
   backend = {};
   backend.widths = {1100, 900, 700};
   result = execute({750, 1000, 100, 1, 1}, backend);
   ok &= expect(backend.trials.size() == 3 && backend.trials.back().size() == 2 && backend.trials.back()[0].name == "t002", "shrink trials start from only accepted features");
   ok &= expect(result.globalFeatures.size() == 2 && result.globalFeatures[0].name == "t002" && result.globalFeatures[1].name == "t003", "reject non-reducing steps but accept the first undershoot");
-  ok &= expect(result.isShrink && near(result.addedSpaceAfterShrink, 25) && result.xScale == 1 && result.simpleSpacing == 100, "balance distributes undershoot equally on top of shaped spaces");
+  ok &= expect(result.preserveShapedSpaces && near(result.addedSpaceAfterShrink, 25) && result.xScale == 1 && result.simpleSpacing == 100, "balance distributes undershoot equally on top of shaped spaces");
 
   backend = {};
   backend.widths = {900, 975, 950};
@@ -224,14 +229,14 @@ int main() {
 
   backend = {};
   result = execute({1000, 1000, 100, 1, 1}, backend);
-  ok &= expect(result.isShrink && backend.trials.empty() && result.xScale == 1, "exact-width lines retain Standard shrink semantics without trials");
+  ok &= expect(result.preserveShapedSpaces && backend.trials.empty() && result.xScale == 1, "exact-width lines retain Standard shrink semantics without trials");
   const std::vector<LinePolicyStep> testShrink{compileLinePolicyStep({"all_features", {}, {"t001", "t002"}}, false)};
   result = executeWith(stretch, testShrink, {1000, 1000, 100, 1, 1}, backend);
-  ok &= expect(result.isShrink && result.globalFeatures.size() == 2 && backend.trials.empty(), "an explicitly selected shrink recipe applies its declared list at exact width");
+  ok &= expect(result.preserveShapedSpaces && result.globalFeatures.size() == 2 && backend.trials.empty(), "an explicitly selected shrink recipe applies its declared list at exact width");
 
   backend = {};
   result = executeWith(stretch, balanceOnly, {800, 1000, 100, 0, 0}, backend);
-  ok &= expect(near(result.xScale, 0.8) && backend.trials.empty() && !result.isShrink, "default recipe scales without trials");
+  ok &= expect(near(result.xScale, 0.8) && backend.trials.empty() && !result.preserveShapedSpaces, "default recipe scales without trials");
   backend = {};
   backend.glyphGain = 0;
   result = execute({1200, 1000, 100, 0, 0}, backend);
@@ -249,7 +254,7 @@ int main() {
   backend.glyphGain = 100;
   result = executeWith(hybridStretch, standardShrink, {1400, 1000, 100, 0, 0}, backend);
   ok &= expect(backend.trials.size() == 3 && backend.trials[2].size() == 2 && backend.trials[2][0].name == "st01" && backend.trials[2][1].name == "st03", "stretch feature trials retain only earlier accepted steps");
-  ok &= expect(result.globalFeatures.size() == 2 && result.globalFeatures[0].name == "st01" && result.globalFeatures[1].name == "st03" && backend.glyphInput == 1250 && !result.isShrink, "accepted stretch features feed the following glyph actions");
+  ok &= expect(result.globalFeatures.size() == 2 && result.globalFeatures[0].name == "st01" && result.globalFeatures[1].name == "st03" && backend.glyphInput == 1250 && !result.preserveShapedSpaces, "accepted stretch features feed the following glyph actions");
 
   ok &= expect(rejectsStretchStep([](auto& s) { s.arguments = {-1, 250}; }), "reject negative caps");
   ok &= expect(rejectsStretchStep([](auto& s) { s.arguments = {250}; }), "reject wrong arity");

@@ -622,9 +622,9 @@ map<int, vector<TextFontFeatures>> resolvedJustificationFeatures(const JustInfo&
   return result;
 }
 
-LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int pageWidth,
+LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
                          const LineTextInfo& lineTextInfo, const JustResultByLine& justResult, bool tajweedColor, double fontScale, hb_font_t* font,
-                         LineJustification justification, int& currentyPos, digitalkhatt::TajweedMap& tajweedResult) {
+                         int& currentyPos, digitalkhatt::TajweedMap& tajweedResult) {
   vector<hb_feature_t> features{};
   vector<GlyphParameterAssignment> parameters;
 
@@ -721,7 +721,7 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
         stretchSpaceIndices.push_back(lineLayout.glyphs.size());
         glyphLayout.x_advance = 0; // Assign this space after measuring the shaped words.
       }
-    } else if (!justResult.isShrink) {
+    } else if (!justResult.preserveShapedSpaces) {
       auto space = lineTextInfo.spaces.find(glyphLayout.cluster);
 
       if (space != lineTextInfo.spaces.end()) {
@@ -766,12 +766,7 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth, int 
   lineLayout.desiredLineWidth = lineWidth;
   lineLayout.currentLineWidth = currentlineWidth;
 
-  if (justification == LineJustification::Distribute) {
-    lineLayout.xstartposition = 0;
-  } else {
-    lineLayout.xstartposition = static_cast<int>((pageWidth - currentlineWidth * fontScale) / 2);
-  }
-
+  lineLayout.xstartposition = 0;
   lineLayout.ystartposition = currentyPos;
   lineLayout.fontSize = fontScale;
   lineLayout.overfull = lineLayout.renderedOverflow();

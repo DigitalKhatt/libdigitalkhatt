@@ -564,7 +564,7 @@ int main() {
                "compiled features.fea facts are authoritative at runtime");
   ok &= expect(compiled.dfa != nullptr && compiled.actions.size() == 1 &&
                    compiled.selections.size() == 1 &&
-                   compiled.stretchPolicies.size() == 1 &&
+                   compiled.stretchPolicies.size() == 2 &&
                    compiled.stretchPolicies[0].steps.size() == 1 &&
                    compiled.stretchPolicies[0].steps[0].phases.size() == 1 &&
                    compiled.rules[0].name == "ArbitraryRuleName" &&
@@ -1546,7 +1546,7 @@ int main() {
         {.name = "test", .steps = {{.operation = "all_features", .features = {"sk02"}}}},
     };
     const auto twoWay = compileJustificationCatalog(multi);
-    ok &= expect(twoWay.stretchPolicies.size() == 2 &&
+    ok &= expect(twoWay.stretchPolicies.size() == 3 &&
                      twoWay.stretchPolicies[0].name == "standard" &&
                      twoWay.stretchPolicies[1].name == "aggressive" &&
                      twoWay.stretchPolicies[0].parameterQuantization == 16 &&
@@ -1557,6 +1557,7 @@ int main() {
                      twoWay.stretchPolicies[1].steps[0].phases.size() == 2,
                  "each stretch policy keeps its own schedule, quantization and candidate-width measurement");
     ok &= expect(twoWay.stretchPolicyIndex("aggressive") == 1 &&
+                     twoWay.stretchPolicyIndex("none") == 2 && twoWay.stretchPolicy(2).steps.empty() &&
                      twoWay.stretchPolicyIndex("absent") == -1,
                  "stretch policies are addressable by name");
     ok &= expect(twoWay.shrinkPolicies.size() == 3 &&
@@ -1667,7 +1668,7 @@ int main() {
 
     bool rejectedRange = false;
     try {
-      (void)twoWay.stretchPolicy(2);
+      (void)twoWay.stretchPolicy(3);
     } catch (const std::out_of_range&) {
       rejectedRange = true;
     }
@@ -1682,7 +1683,7 @@ int main() {
   }
 
   // Declared recipes keep their indices ahead of the built-in fallback.
-  ok &= expect(compiled.stretchPolicies.size() == 1 &&
+  ok &= expect(compiled.stretchPolicies.size() == 2 &&
                    compiled.stretchPolicies[0].name == "standard" &&
                    compiled.shrinkPolicies.size() == 2 &&
                    compiled.shrinkPolicies[0].name == "standard",

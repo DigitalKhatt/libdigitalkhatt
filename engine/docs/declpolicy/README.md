@@ -119,7 +119,7 @@ The sections have intentionally separate responsibilities:
 - `stretchpolicy` and `shrinkpolicy` define complete ordered recipes.
 
 A catalog requires a named stretch recipe. Shrink recipes are optional.
-Every catalog provides `none` for lines that should skip font-specific shrinking.
+Every catalog provides `none` for both stretch and shrink overrides.
 Everything else
 -- facts, opportunities, attachments, shared actions, selections, and the `pagepolicy` and
 `linepolicy` -- belongs to the catalog and is shared, so every recipe uses one
@@ -766,7 +766,13 @@ declares other shrink recipes. An explicit `shrink none;` has the same
 effect. Pass `--shrink-policy none` at runtime to bypass a font's named
 default without editing the feature file.
 
-The `none` recipe runs only `balance`. For an overfull line it supplies
+Choose `none` in **Stretch policy** or pass `--stretch-policy none` to
+keep natural glyphs and spaces on short lines. XScale fits the whole line
+to its target width. No Style leaves it at natural width. The selected
+shrink recipe still handles overfull lines. Centered lines use the final
+rendered width after page fitting, including horizontal scaling.
+
+The `none` shrink recipe runs only `balance`. For an overfull line it supplies
 `target / width` without trying substitutions or changing space advances.
 XScale applies this ratio horizontally. No Style leaves the line at natural width.
 The font can still expose an SCLX variation axis to external applications.
@@ -835,12 +841,11 @@ Contextual feature fallbacks and final `balance` remain
 declared in each recipe. The current recipes omit `sk12` and `sk13`.
 Font-size policy and stretch recipes are unchanged.
 
-For a native-parameter comparison, select **Declarative policy**, then set the
-GUI's **Shrink policy** to `weighted_native`. Select `weighted` for the
-feature-based recipe, or **Font default** to use the recipe declared by
-`linepolicy`. Recipe labels match their exact names in the feature file. The
-GUI retains the selected recipe name across reloads and resolves its index
-against the current font catalog.
+For a native-parameter comparison in Old Madina, choose **Declarative policy**
+and set **Shrink policy** to `weighted_native (default)`. Select `weighted`
+for the feature-based recipe. Both policy menus list each recipe once, with
+the font default first. Selecting the entry marked `(default)` follows the
+font's line policy across reloads. Other selections are saved by name.
 
 The toolbar shows declared shrink recipes only for Declarative policy and
 legacy shrink rules only in opt-in builds with a legacy engine selected.
@@ -849,7 +854,6 @@ their supported fitting styles (No Style, XScale and FontSize). Declarative
 fitting choices come from the loaded font's page policy. The shrink selector
 is hidden when the only choice is `none`.
 Each engine retains its fitting preference across switching and font reloads.
-The Font default entry also identifies the actual declared shrink recipe.
 
 `weighted_native` keeps the same weights, two passes, discrete reductions and
 fallbacks. It replaces per-site `sk04`/`sk05` feature writes with additive

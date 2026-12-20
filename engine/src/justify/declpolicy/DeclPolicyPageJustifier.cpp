@@ -128,12 +128,14 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                              int lineIndex, std::optional<double> measuredWidth) {
   const auto* catalog = layout.justificationCatalog();
   const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-  // Source selections need no glyph recognition buffer. Reuse the page
-  // measurement, including on lines that fit by changing spaces alone.
-  const bool source = usesSourceSlots(stretchPolicy.candidateWidth) && measuredWidth &&
-                      (*measuredWidth < desiredWidth || std::ranges::none_of(shrinkPolicy.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; }));
+  // Only glyph-based stages need recognition and per-word measurements.
+  const auto needsRecognition = [](const CompiledLineRecipe& recipe) {
+    return !usesSourceSlots(recipe.candidateWidth) &&
+           std::ranges::any_of(recipe.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; });
+  };
+  const bool reuseMeasurement = measuredWidth && !needsRecognition(*measuredWidth < desiredWidth ? stretchPolicy : shrinkPolicy);
   runtime::ShapingBuffer recognitionBuffer;
-  if (!source)
+  if (!reuseMeasurement)
     recognitionBuffer.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}));
   const double currentLineWidth = recognitionBuffer ? getBufferWidth(recognitionBuffer.get()) : *measuredWidth;
   JustInfo justInfo{.fontFeatures = {},
@@ -145,11 +147,10 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                     .catalog = catalog,
                     .lineIndex = lineIndex,
                     .recognitionBuffer = recognitionBuffer.get()};
-  if (!source)
+  if (!reuseMeasurement)
     for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}), {}});
-  const auto parameterQuantization = currentLineWidth < desiredWidth ? stretchPolicy.parameterQuantization : shrinkPolicy.parameterQuantization;
-  const auto candidateWidth = currentLineWidth < desiredWidth ? stretchPolicy.candidateWidth : shrinkPolicy.candidateWidth;
-  ShapingLineBackend backend(lineTextInfo, justInfo, layout, parameterQuantization, candidateWidth);
+  const auto& recipe = currentLineWidth < desiredWidth ? stretchPolicy : shrinkPolicy;
+  ShapingLineBackend backend(lineTextInfo, justInfo, layout, recipe.parameterQuantization, recipe.candidateWidth);
   auto result = decl::executeLineJustificationPolicy(stretchPolicy.steps, shrinkPolicy.steps, {desiredWidth, currentLineWidth, static_cast<double>(spaceWidth), lineTextInfo.simpleSpaceIndexes.size(), lineTextInfo.ayaSpaceIndexes.size()}, backend);
   result.fontFeatures = justInfo.baselineFeatures.empty() ? std::move(justInfo.fontFeatures) : runtime::resolvedJustificationFeatures(justInfo);
   result.substitutions = std::move(justInfo.substitutions);
@@ -210,7 +211,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
   int currentyPos = layout_.topSpace() << layout_.scaleBy();
   for (std::size_t index = 0; index < lines.size(); ++index) {
     const auto& line = lines[index];
-    const int targetWidth = adaptive ? static_cast<int>(std::round(double(line.width) * frame.width / pageWidth)) : line.width;
+    const int targetWidth = frame.adaptive ? static_cast<int>(std::round(double(line.width) * frame.width / pageWidth)) : line.width;
     const auto& lineTextInfo = linesTextInfo[index];
     const auto& treatment = decl::pageLineRule(policy, line);
     JustResultByLine result;
@@ -224,18 +225,9 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     for (const auto& tag : treatment.features) result.globalFeatures.push_back({tag, 1});
 
     const double lineFontScale = decl::pageLineEmScale(render, emScale, fontRatio, result);
-    auto lineLayout = shapeLine(layout_, targetWidth, frame.width, lineTextInfo, result, tajweedColor, lineFontScale, justifyFont.get(), line.lineJustification, currentyPos, tajweedResults[index]);
+    auto lineLayout = shapeLine(layout_, targetWidth, lineTextInfo, result, tajweedColor, lineFontScale, justifyFont.get(), currentyPos, tajweedResults[index]);
     lineLayout.type = line.lineType;
-    decl::finishPageLine(render, result, lineLayout);
-    if (adaptive) {
-      // Final GSUB/GPOS can differ slightly from the allocator's trial width.
-      // Fit the actual advances without another shape, only in this new mode.
-      if (render.output == PageOutputOp::XScale && lineLayout.type == LineType::Line && targetWidth > 0 && lineLayout.currentLineWidth > 0) lineLayout.xscale = targetWidth / (lineLayout.currentLineWidth * lineLayout.fontSize);
-      // Position after residual x-scaling so centered lines remain centered.
-      if (line.lineJustification == LineJustification::Center) lineLayout.xstartposition = static_cast<int>(std::round((frame.width - lineLayout.renderedWidth()) / 2));
-      lineLayout.xstartposition += frame.rightOffset;
-    }
-    lineLayout.overfull = lineLayout.renderedOverflow();
+    decl::finishPageLine(render, result, frame, line.lineJustification, lineLayout);
     page.push_back(std::move(lineLayout));
   }
   return page;

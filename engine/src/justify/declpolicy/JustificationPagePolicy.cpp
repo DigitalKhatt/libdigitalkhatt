@@ -190,7 +190,7 @@ PageTextFrame pageTextFrame(const PageJustificationPolicy& policy, JustStyle sty
   const int roundedWidth = static_cast<int>(std::clamp(std::round(width), minimumWidth, maximumWidth));
   const double offset = rule.relativeMargins ? (double(referenceWidth) - roundedWidth) / 2 : (physicalWidth - roundedWidth) / 2 - rightMargin * unitsPerFontUnit;
   if (std::abs(offset) > std::numeric_limits<int>::max()) throw std::invalid_argument("adaptive page offset is not representable");
-  return {roundedWidth, static_cast<int>(std::round(offset))};
+  return {roundedWidth, static_cast<int>(std::round(offset)), true};
 }
 
 double pageFontRatio(const PageJustificationPolicy& policy, JustStyle style, std::span<const double> ratios) {
@@ -233,10 +233,19 @@ double pageLineEmScale(const PageRenderRule& rule, double emScale, double pageRa
   return scale;
 }
 
-void finishPageLine(const PageRenderRule& rule, const runtime::JustResultByLine& result, LineLayoutInfo& line) {
-  if (line.type == LineType::Line) {
-    line.xscale = rule.output == PageOutputOp::XScale ? result.xScale : 1;
+void finishPageLine(const PageRenderRule& rule, const runtime::JustResultByLine& result, PageTextFrame frame, LineJustification alignment, LineLayoutInfo& line) {
+  const bool scale = line.type == LineType::Line && rule.output == PageOutputOp::XScale;
+  line.xscale = scale ? result.xScale : 1;
+  if (scale && (frame.adaptive || result.fitRenderedWidth) && line.desiredLineWidth > 0 && line.currentLineWidth > 0)
+    line.xscale = line.desiredLineWidth / (line.currentLineWidth * line.fontSize);
+
+  line.xstartposition = frame.rightOffset;
+  if (alignment == LineJustification::Center) {
+    const double inset = (frame.width - line.renderedWidth()) / 2;
+    // Preserve truncation for natural lines. Round fitted lines after scaling.
+    line.xstartposition += static_cast<int>(frame.adaptive || line.xscale != 1 ? std::round(inset) : inset);
   }
+  line.overfull = line.renderedOverflow();
 }
 
 }  // namespace decl

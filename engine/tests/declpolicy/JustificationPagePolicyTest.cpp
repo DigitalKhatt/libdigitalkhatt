@@ -212,12 +212,23 @@ int main() {
   output.glyphs[0].parameters.set(ThirdAxis, 4);
   output.type = LineType::Line;
   output.fontSize = 10;
-  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, output);
+  output.currentLineWidth = 100;
+  output.desiredLineWidth = 800;
+  const PageTextFrame frame{1200, 40};
+  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, frame, LineJustification::Center, output);
   ok &= expect(near(output.xscale, 0.8) && output.fontSize == 10 && output.glyphs[0].parameters.value(ThirdAxis) == 4, "xscale only exposes the body residual");
-  finishPageLine(pageRenderRule(policy, JustStyle::None), result, output);
-  ok &= expect(output.xscale == 1, "normal output resets body xscale");
+  ok &= expect(output.xstartposition == 240 && output.renderedWidth() == 800 && output.overfull == 0,
+               "compressed lines center on rendered width inside the shifted frame");
+  result.fitRenderedWidth = true;
+  output.desiredLineWidth = 1100;
+  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, frame, LineJustification::Center, output);
+  ok &= expect(near(output.xscale, 1.1) && output.xstartposition == 90, "fit final advances before centering a short line");
+  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, frame, LineJustification::Distribute, output);
+  ok &= expect(output.xstartposition == 40, "distributed lines use only the frame offset");
+  finishPageLine(pageRenderRule(policy, JustStyle::None), result, {1201, 40}, LineJustification::Center, output);
+  ok &= expect(output.xscale == 1 && output.xstartposition == 140, "normal output centers at natural width");
   output.type = LineType::Sura;
-  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, output);
+  finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, frame, LineJustification::Center, output);
   ok &= expect(output.xscale == 1, "xscale output does not stretch headings");
 
   ok &= expect(rejects([](auto& s) { s.measureTypes.clear(); }), "reject empty measurement set");

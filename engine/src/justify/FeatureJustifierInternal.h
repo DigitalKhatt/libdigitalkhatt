@@ -112,7 +112,9 @@ struct JustResultByLine {
   double simpleSpacing;
   double ayaSpacing;
   double xScale;
-  bool isShrink = false;
+  bool preserveShapedSpaces = false;
+  // For XScale, fit the final advances instead of the measurement pass.
+  bool fitRenderedWidth = false;
   // A value asks the renderer to fit equal spaces using the final shaped advances.
   std::optional<int> minimumStretchSpacing;
   // Chosen recipe, independent of later widths and spacing adjustments.

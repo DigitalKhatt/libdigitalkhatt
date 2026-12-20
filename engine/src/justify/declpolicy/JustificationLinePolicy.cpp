@@ -68,13 +68,20 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
   result.xScale = 1;
   result.simpleSpacing = result.ayaSpacing = metrics.spaceWidth;
   const bool stretching = metrics.currentWidth < metrics.targetWidth;
+  const auto scale = [&] { result.xScale = metrics.currentWidth != 0 ? metrics.targetWidth / metrics.currentWidth : 1; };
+  if (stretching && stretchSteps.empty()) {
+    // Stretch none keeps the natural shape, including contextual space advances.
+    result.preserveShapedSpaces = true;
+    result.fitRenderedWidth = true;
+    scale();
+    return result;
+  }
   result.operation = stretching ? LineJustificationOperation::Stretch : metrics.currentWidth > metrics.targetWidth ? LineJustificationOperation::Shrink : LineJustificationOperation::None;
   const std::span<const LinePolicyStep> steps = stretching ? stretchSteps : shrinkSteps;
   std::set<std::string_view> continuedStages;
   for (const auto& step : steps) if (step.continuation.mode != StageContinuation::Mode::None) continuedStages.insert(step.stage);
   bool shrinkFeaturesFinished = false;
   const auto spaceCount = metrics.simpleSpaces + metrics.ayaSpaces;
-  const auto scale = [&] { result.xScale = metrics.currentWidth != 0 ? metrics.targetWidth / metrics.currentWidth : 1; };
   const auto fill = [&] {
     if (metrics.targetWidth <= metrics.currentWidth) return;
     if (spaceCount == 0) {
@@ -82,7 +89,7 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
       return;
     }
     const double added = (metrics.targetWidth - metrics.currentWidth) / spaceCount;
-    if (result.isShrink)
+    if (result.preserveShapedSpaces)
       result.addedSpaceAfterShrink += added;
     else {
       result.simpleSpacing += added;
@@ -105,7 +112,7 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         break;
       }
       case LineStepOp::Stage:
-        if (!stretching) result.isShrink = true;
+        if (!stretching) result.preserveShapedSpaces = true;
         if (stretching ? metrics.targetWidth > metrics.currentWidth : metrics.currentWidth > metrics.targetWidth)
           metrics.currentWidth = backend.applyStage(step, result.globalFeatures, metrics.currentWidth, continuedStages.contains(step.stage));
         break;
@@ -118,7 +125,7 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         break;
       case LineStepOp::AllFeatures:
         for (const auto& tag : step.features) result.globalFeatures.push_back({tag, 1});
-        result.isShrink = true;
+        result.preserveShapedSpaces = true;
         break;
       case LineStepOp::FitPrefix:
       case LineStepOp::FitFeatures: {
@@ -153,7 +160,7 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
           shrinkFeaturesFinished = metrics.currentWidth <= metrics.targetWidth;
           if (shrinkFeaturesFinished) break;
         }
-        result.isShrink = true;
+        result.preserveShapedSpaces = true;
         break;
       }
       case LineStepOp::Balance:

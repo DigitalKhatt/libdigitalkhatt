@@ -1102,6 +1102,7 @@ CompiledJustificationCatalog compileJustificationCatalog(
   for (const auto& policy : source.stretchPolicies) {
     if (policy.name.empty())
       throw std::invalid_argument("stretch policy has no name");
+    if (policy.name == "none") throw std::invalid_argument("stretch policy name none is reserved");
     if (result.stretchPolicyIndex(policy.name) >= 0)
       throw std::invalid_argument("duplicate stretch policy " + policy.name);
     result.stretchPolicies.push_back({.name = policy.name,
@@ -1120,7 +1121,8 @@ CompiledJustificationCatalog compileJustificationCatalog(
                                      .steps = compileRecipeSteps(policy, false)});
   }
 
-  // No font-specific shrinking. Leave the residual ratio to page fitting.
+  // Append the built-ins so declared recipes keep their indices.
+  result.stretchPolicies.push_back({.name = "none"});
   result.shrinkPolicies.push_back({.name = "none", .steps = {{.operation = LineStepOp::Balance}}});
 
   if (result.linePolicy) {
