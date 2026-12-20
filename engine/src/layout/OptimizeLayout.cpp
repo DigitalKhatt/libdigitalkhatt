@@ -944,9 +944,13 @@ void optimizePage(std::vector<std::vector<GlyphInstance>>& pageGlyphs,
     if (g.isMark && collisionBases.contains(g.prevBase))
       g.prevBase->collisionAttachments.push_back(&g);
   initGlyphMobilities(pageGlyphs);
+  const auto glyphs = prepareGlyphs(pageGlyphs);
+  // Read-only layout still needs ownership, indices and world geometry.
+  // Without placement, iterations or diagnostics no constraint is consumed.
+  if (initialPositioning == InitialPositioning::Skip && P.maxIters == 0 && !outViolations) return;
+
   SolverContext solverContext{pageGlyphs, classes};
   solverContext.rehWawBehPlacement = P.toggles.rehWawBehPlacement;
-  const auto glyphs = prepareGlyphs(pageGlyphs);
 
   // 2. Assemble constraints once, preserving their projection order.
   auto constraints = buildPageConstraints(pageGlyphs, glyphs, solverContext, P, initialPositioning);

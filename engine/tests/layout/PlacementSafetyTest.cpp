@@ -1911,6 +1911,12 @@ void markFrameSafety() {
   require(violations.empty(), "A contained mark must not report frame overflow");
   mark.dx = 0; updateWorldPolys(mark);
   p.maxIters = 0;
+  mark.globalIndex = mark.wordIndex = -1;
+  mark.worldPolys = {};
+  optimizePage(f.page, f.classes, p, nullptr, InitialPositioning::Skip);
+  require(mark.dx == 0 && mark.dy == 0 && mark.globalIndex == 1 && mark.wordIndex == 0 &&
+          !mark.worldPolys.empty() && mark.worldPolys.boundingAABB().minx == mark.baseX,
+      "Read-only layout must preserve mark positions and prepare indices and geometry");
   optimizePage(f.page, f.classes, p, &violations, InitialPositioning::Skip);
   require(mark.dx == 0 && std::any_of(violations.begin(), violations.end(), [](const auto& v) {
     return v.type == ViolationType::MarkFrame;

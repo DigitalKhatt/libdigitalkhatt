@@ -37,8 +37,7 @@ static void collectCollisions(CollisionPage page, PlacementPage& result,
 PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
                                        const OptParams& params, bool force, bool report) {
   PlacementPage result;
-  auto classes = layout_.glyphClasses();
-  if (!classes.contains("lowerMarkGapExcludedBases")) classes["lowerMarkGapExcludedBases"] = {"hah.isol", "hah.fina"};
+  const auto& classes = layout_.glyphClasses();
   const auto& marks = classesOrEmpty(classes, "marks");
   const auto& top = classesOrEmpty(classes, "topmarks");
   const auto& dots = classesOrEmpty(classes, "topdotmarks");
@@ -108,6 +107,14 @@ PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
       }
     }
   }
+  // Only constraint assembly needs the legacy fallback. Avoid copying the
+  // font's full class map on every page of a read-only layout.
+  std::optional<ClassMap> withDefaults;
+  if ((force || report) && !classes.contains("lowerMarkGapExcludedBases")) {
+    withDefaults.emplace(classes);
+    (*withDefaults)["lowerMarkGapExcludedBases"] = {"hah.isol", "hah.fina"};
+  }
+  const auto& solverClasses = withDefaults ? *withDefaults : classes;
   auto options = params;
   const bool collisionReport = report && params.toggles.reportGenericGap && params.reportGenericGapCollisionsOnly;
   const auto collisionPage = collisionReport
@@ -116,11 +123,11 @@ PlacementPage PlacementPipeline::solve(std::vector<LineLayoutInfo>& page,
   if (report) {
     auto initialOptions = options;
     initialOptions.maxIters = 0;
-    optimizePage(result.glyphs, classes, initialOptions, &result.initialViolations, InitialPositioning::Skip);
+    optimizePage(result.glyphs, solverClasses, initialOptions, &result.initialViolations, InitialPositioning::Skip);
     if (collisionPage) collectCollisions(collisionPage->scan(page, minimumGap), result, result.initialViolations);
   }
   if (!force) options.maxIters = 0;
-  optimizePage(result.glyphs, classes, options, report ? &result.violations : nullptr,
+  optimizePage(result.glyphs, solverClasses, options, report ? &result.violations : nullptr,
                force ? InitialPositioning::Apply : InitialPositioning::Skip);
   if (force) {
     for (size_t l = 0; l < page.size(); ++l)

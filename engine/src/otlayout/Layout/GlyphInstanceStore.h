@@ -65,7 +65,9 @@ class GlyphInstanceStore {
     return id;
   }
 
-  GlyphInstanceState get(std::uint32_t id) const { return values.at(id); }
+  // A view is valid until the next intern. Take a copy before updating a glyph.
+  const GlyphInstanceState& view(std::uint32_t id) const { return values.at(id); }
+  GlyphInstanceState get(std::uint32_t id) const { return view(id); }
 
  private:
   std::vector<GlyphInstanceState> values{GlyphInstanceState{}};

@@ -285,9 +285,9 @@ void OtLayout::setGlyphParameters(hb_glyph_info_t& info, const GlyphParameters& 
 }
 
 double OtLayout::glyphJustificationDelta(const hb_glyph_info_t& info, digitalkhatt::GlyphAxisId axis) const {
-  const auto state = instanceStore.get(info.instance_id);
+  const auto& state = instanceStore.view(info.instance_id);
   if (!state.justificationBaseline) return 0;
-  return state.parameters.value(axis) - instanceStore.get(*state.justificationBaseline).parameters.value(axis);
+  return state.parameters.value(axis) - instanceStore.view(*state.justificationBaseline).parameters.value(axis);
 }
 
 
@@ -301,7 +301,7 @@ std::optional<double> OtLayout::markBaselineClearance(hb_codepoint_t mark, const
 
 
 GlyphParameters OtLayout::glyphParameters(hb_codepoint_t glyph, std::uint32_t instanceId) {
-  const auto state = instanceStore.get(instanceId);
+  const auto& state = instanceStore.view(instanceId);
   auto parameters = state.parameters;
   parameters.lefttatweel += normalToParameter(glyph, state.lookupLeft, true);
   parameters.righttatweel += normalToParameter(glyph, state.lookupRight, false);
@@ -322,15 +322,23 @@ GlyphInstanceState OtLayout::glyphInstanceState(const hb_glyph_info_t& info) {
 hb_bool_t OtLayout::glyphInstanceCallback(hb_font_t*, hb_glyph_instance_operation_t operation, hb_glyph_info_t* glyphInfo, void* payload, void* userData) {
   auto* layout = static_cast<OtLayout*>(userData);
   auto& info = *glyphInfo;
-  auto state = layout->instanceStore.get(info.instance_id);
+  // Reading metrics and provenance is much more frequent than changing them.
+  // Only copy the axes when constructing a new immutable instance.
+  const auto& current = layout->instanceStore.view(info.instance_id);
+  if (operation == HB_INSTANCE_READ_TATWEELS) {
+    auto& value = *static_cast<hb_glyph_tatweels_t*>(payload);
+    // A neutral dot/Shadda reference still needs live GPOS callbacks.
+    value = {current.lookupLeft, current.lookupRight, !current.parameters.isDefault()};
+    return true;
+  }
+  if (operation == HB_INSTANCE_READ_POSITIONING) {
+    auto& value = *static_cast<hb_glyph_provenance_t*>(payload);
+    if (const auto& p = current.positioning) value = {p->lookup_index, p->subtable_index, p->base_codepoint};
+    return true;
+  }
+  if (operation == HB_INSTANCE_CLEAR_POSITIONING && !current.positioning) return true;
+  auto state = current;
   switch (operation) {
-    case HB_INSTANCE_READ_TATWEELS: {
-      auto& value = *static_cast<hb_glyph_tatweels_t*>(payload);
-      // A neutral dot/Shadda reference still needs live GPOS callbacks;
-      // the static anchor cannot observe its actual parent attachment.
-      value = {state.lookupLeft, state.lookupRight, !state.parameters.isDefault()};
-      return true;
-    }
     case HB_INSTANCE_WRITE_TATWEELS: {
       const auto& value = *static_cast<hb_glyph_tatweels_t*>(payload);
       state.lookupLeft = value.left;
@@ -379,13 +387,7 @@ hb_bool_t OtLayout::glyphInstanceCallback(hb_font_t*, hb_glyph_instance_operatio
       info.instance_id = layout->instanceStore.intern(state);
       return true;
     }
-    case HB_INSTANCE_READ_POSITIONING: {
-      auto& value = *static_cast<hb_glyph_provenance_t*>(payload);
-      if (state.positioning) value = {state.positioning->lookup_index, state.positioning->subtable_index, state.positioning->base_codepoint};
-      return true;
-    }
     case HB_INSTANCE_CLEAR_POSITIONING:
-      if (!state.positioning) return true;
       state.positioning.reset();
       break;
     case HB_INSTANCE_WRITE_POSITIONING: {
@@ -535,19 +537,11 @@ static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
   } else if (lookupTable->type == Lookup::mark2base || lookupTable->type == Lookup::mark2mark) {
     MarkBaseSubtable* subtableTable = static_cast<MarkBaseSubtable*>(subtable);
 
-    std::uint16_t classIndex = subtableTable->markCodes[context->glyph_id];
-
-    const std::string& className = subtableTable->classNamebyIndex[classIndex];
-
     // A mark's own parameters must be normalized using the mark, not its base.
     const auto parameterGlyph = context->type == hb_cursive_anchor_context_t::mark ? context->glyph_id : context->base_glyph_id;
     auto parameters = layout->glyphParameters(parameterGlyph, context->instance_id);
 
     if (context->type == hb_cursive_anchor_context_t::base) {
-      const auto& baseGlyphName = layout->glyphNamePerCode[context->base_glyph_id];
-
-      GlyphVis& curr = layout->glyphs[baseGlyphName];
-
       auto anchor = subtableTable->getBaseAnchor(context->glyph_id, context->base_glyph_id, parameters);
       if (anchor) {
         *x = anchor->x();
@@ -560,10 +554,6 @@ static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
       }
 
     } else if (context->type == hb_cursive_anchor_context_t::mark) {
-      const auto& markGlyphName = layout->glyphNamePerCode[context->glyph_id];
-
-      GlyphVis& curr = layout->glyphs[markGlyphName];
-
       auto anchor = subtableTable->getMarkAnchor(context->glyph_id, context->base_glyph_id, parameters);
       if (anchor) {
         *x = anchor->x();
