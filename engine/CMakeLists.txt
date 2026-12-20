@@ -86,8 +86,10 @@ target_link_libraries(digitalkhatt_core PRIVATE pcre2-16-static Clipper2::Clippe
 # and also used by the Qt-free digitalkhatt_layout port below.
 # ---------------------------------------------------------------------------
 
+option(DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+  "Build Madina, IndoPak, Experimental and Experimental2 justification" OFF)
+
 add_library(digitalkhatt_justify
-  src/justify/FeatureJustifier.cpp
   src/justify/declpolicy/FixedSlotDfa.cpp
   src/justify/declpolicy/DeclPolicyJustifier.cpp
   src/justify/declpolicy/DeclPolicyPageJustifier.cpp
@@ -99,6 +101,11 @@ add_library(digitalkhatt_justify
   src/justify/declpolicy/JustificationPagePolicy.cpp
   src/justify/declpolicy/JustificationCatalog.cpp
 )
+
+if(DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS)
+  target_sources(digitalkhatt_justify PRIVATE src/justify/FeatureJustifier.cpp)
+  target_compile_definitions(digitalkhatt_justify PUBLIC DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=1)
+endif()
 
 target_include_directories(digitalkhatt_justify PUBLIC ${digitalkhatt_includes})
 target_compile_features(digitalkhatt_justify PUBLIC cxx_std_20)

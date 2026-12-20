@@ -1,9 +1,8 @@
 # Declarative-policy justification engine
 
 The declarative engine is selected with `JustType::DeclPolicy`. It is
-implemented in DigitalKhatt; HarfBuzz is used only to shape and measure trial
-results.  The existing `Experimental2` implementation remains available as a
-reference.
+implemented in DigitalKhatt and uses HarfBuzz to shape and measure trials.
+[Legacy engines](#optional-legacy-engines) are disabled by default.
 
 ### Selecting a font policy
 
@@ -835,7 +834,7 @@ GUI retains the selected recipe name across reloads and resolves its index
 against the current font catalog.
 
 The toolbar shows declared shrink recipes only for Declarative policy and
-legacy shrink rules only for Madina, IndoPak and the experimental engines.
+legacy shrink rules only in opt-in builds with a legacy engine selected.
 HarfBuzz and No Justification expose neither shrink selector and offer only
 their supported fitting styles (No Style, XScale and FontSize). Declarative
 fitting choices come from the loaded font's page policy; SCLX Axis is shown
@@ -1225,7 +1224,7 @@ positions, font sizes, and scale metadata. Exported-OTF FontSizeXScale/Standard
 also passes the whole-corpus comparison. The `digitalkhatt.page_policy` unit
 test additionally exercises policy mutations and malformed declarations.
 
-For regression work, `digitalkhatt_compare_mushaf_shaping --decl-policy` runs the
+In a legacy-enabled build, `digitalkhatt_compare_mushaf_shaping --decl-policy` runs the
 existing `Experimental2` regex implementation against `DeclPolicy` and
 writes every final glyph/parameter/position difference to CSV.
 `--same-provider` is the sharper gate: it runs both engines on the OpenType
@@ -1267,27 +1266,35 @@ interpret that data.
 
 ## Golden snapshots
 
-The `--same-provider` and `--decl-policy` gates compare the DeclPolicy engine against
-Experimental2, so they stop meaning anything once Experimental2 is retired.
-`tests/declpolicy/golden/` holds a recorded baseline of each engine's own output, checked
-with `--check-snapshot`, so the regression net survives that changeover.  See
-`tests/declpolicy/golden/README.md`.
+Use `digitalkhatt_compare_mushaf_shaping --snapshot` on the reference
+revision and `--check-snapshot` on the candidate. Use the same font and
+policy selection for both runs. See the [snapshot guide](../../tests/declpolicy/golden/README.md).
 
-## Retiring the legacy engines
+The default comparison runs declarative justification on both the live
+and OpenType providers. Old Madina's `staged_pool` needs live glyph
+parameters for stage continuation. For OpenType comparisons the tool
+selects `fixed_steps` and `standard` when the font declares these portable
+recipes, and prints its selection. Explicit policy options take precedence.
+Live-only snapshots keep the font defaults unless overridden.
 
-1. Record approved live and exported-font snapshots before changing the
-   engine list. Check narrow, normal and wide widths, including the V4
-   artwork profile. Review IndoPak separately because `simple` chooses
-   different stretch sites from the old `indopak` engine.
-2. Migrate saved engine selections at the settings boundary. Preserve
-   serialized enum values, page fitting and named shrink policies. Require
-   an explicit choice for ambiguous settings and fonts without a policy.
-3. Switch the VisualMetaFont selector, CLI, Mushaf WASM entry point and
-   comparison tests to the supported engines. Keep `none` for natural layout.
-   Check the snapshot tests before removing the shared legacy dispatch.
-4. Remove the legacy `FeatureJustifier` implementation once no clients
-   require it. Keep the shared shaping and measurement helpers. Run the
-   same snapshots again, including HarfBuzz and independent OpenType checks.
+## Optional legacy engines
+
+Configure with `-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON` and rebuild
+to compile `FeatureJustifier.cpp` and restore all four legacy engines.
+The CMake target exports the option to its consumers. In this build the
+comparison tool accepts `--legacy` for a live and OpenType comparison
+using the previous engine, `--decl-policy` or `--same-provider` for an
+Experimental2 comparison, and `--snapshot-engine experimental2`.
+
+With the option off, explicit legacy requests fail with a rebuild hint.
+VisualMetaFont and the Mushaf CLI convert saved engine selections in memory
+to `decl-policy`. The CLI prints the conversion. The settings file stays
+unchanged until explicitly saved. Page fitting and explicit recipes are
+preserved. With no named shrink recipe, `none` selects `scale`, `standard`
+selects `standard`, and `test` selects `all_sk01_20`. Axis fitting selects
+`sclx`. Fonts must declare the requested policies. The editor uses HarfBuzz
+if a font lacks a complete page and line policy. To reproduce a historical
+result, enable the legacy build before opening the saved settings.
 
 ## Where the time goes
 

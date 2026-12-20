@@ -5,21 +5,11 @@ qpc_v1 Mushaf: one row per rendered line, with two digests over its glyphs.
 
 ## Why these exist
 
-The whole-Mushaf gate
-
-```bash
-digitalkhatt_compare_mushaf_shaping --same-provider --fail-on-difference \
-    oldmadinafont/oldmadina.mp oldmadinafont/output/oldmadina.otf
-```
-
-compares the DeclPolicy engine against Experimental2. That answers "did this
-change relative to the reference", which is the right question only while the
-reference exists.  Experimental2 is meant to be retired, and the moment it goes
-that gate goes with it.
-
-A snapshot answers the same question against a recorded baseline instead, so
-the net survives the changeover — and a deliberate change arrives as a
-reviewable diff rather than as a count of differing glyphs.
+A snapshot compares one engine with its recorded output and works with
+legacy justification disabled. For a comparison with Experimental2,
+configure with `-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON` and run
+`digitalkhatt_compare_mushaf_shaping --same-provider`. Use the same
+font revision and explicit policies when checking historical results.
 
 `decl-policy.snapshot` and `experimental2.snapshot` are byte-identical below
 their headers.  That is the two engines agreeing, stated in the format that
@@ -53,8 +43,8 @@ digitalkhatt_compare_mushaf_shaping --snapshot \
     oldmadinafont/oldmadina.mp oldmadinafont/output/oldmadina.otf
 ```
 
-`--snapshot-engine experimental2` records the other engine; `--pages A-B`
-limits the range.
+The opt-in build also accepts `--snapshot-engine experimental2`.
+Use `--pages A-B` to limit the range.
 
 ## Format
 

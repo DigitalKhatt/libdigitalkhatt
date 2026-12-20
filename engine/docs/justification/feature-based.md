@@ -1,4 +1,8 @@
-# Feature-based line justification
+# Legacy feature-based line justification
+
+These engines require `-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON` when
+configuring the engine. The default build omits `FeatureJustifier.cpp`.
+New projects can select [declarative policies](../declpolicy/README.md).
 
 DigitalKhatt’s feature-based justifier uses regular expressions to find letters
 and joins that can expand. A policy chooses which matches to try and in what

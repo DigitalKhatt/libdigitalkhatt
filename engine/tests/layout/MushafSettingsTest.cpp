@@ -63,6 +63,39 @@ void portableOverlays() {
           "Export should synchronize both compatibility fields");
 }
 
+void justifierSettings() {
+  for (const auto* name : {"none", "harfbuzz", "decl-policy"}) {
+    MushafRunOptions run;
+    run.justifier = name;
+    require(justifierName(parseJustifier(name)) == name && !migrateLegacyJustifier(run),
+            "Current settings must round trip without migration");
+  }
+  for (const auto* name : {"madina", "indopak", "experimental", "experimental2"}) {
+    MushafRunOptions run;
+    run.justifier = name;
+    run.style = "xscale";
+    if (justify::legacyJustifiersEnabled) {
+      require(justifierName(parseJustifier(name)) == name && !migrateLegacyJustifier(run),
+              "An opt-in build must retain saved legacy selections");
+      continue;
+    }
+    rejects([&] { parseJustifier(name); }, "DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON");
+    require(migrateLegacyJustifier(run) && run.justifier == "decl-policy" &&
+            run.style == "xscale" && run.shrinkPolicy == "scale" && run.stretchPolicy.empty(),
+            "No shrinking must migrate to scale and inherit font stretch");
+    run.justifier = name;
+    run.shrink = "standard";
+    run.shrinkPolicy.clear();
+    require(migrateLegacyJustifier(run) && run.shrinkPolicy == "standard" && run.shrink == "none",
+            "Standard shrinking must map to the named policy");
+    run.justifier = name;
+    run.stretchPolicy = "custom";
+    run.shrinkPolicy = "weighted_native";
+    require(migrateLegacyJustifier(run) && run.stretchPolicy == "custom" &&
+            run.shrinkPolicy == "weighted_native", "Preserve explicit policy choices");
+  }
+}
+
 void solverValidation() {
   OptParams params;
   validateOptParams(params);
@@ -81,6 +114,7 @@ void solverValidation() {
 
 int main() {
   try {
+    justifierSettings();
     portableOverlays();
     solverValidation();
   } catch (const std::exception& error) {

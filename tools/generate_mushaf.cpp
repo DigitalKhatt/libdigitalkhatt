@@ -210,7 +210,11 @@ void usage() {
       "  --config PATH              Portable GUI/run settings JSON\n"
       "  -o, --output PATH          Mushaf PDF (default mushaf.pdf)\n"
       "  --layout NAME              Database layout; aliases qpc, v1, v2, v4\n"
-      "  --justifier NAME           none, harfbuzz, madina, indopak, experimental, experimental2, decl-policy\n"
+      "  --justifier NAME           none, harfbuzz, decl-policy"
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+      ", madina, indopak, experimental, experimental2"
+#endif
+      "\n"
       "  --style NAME               none, same-size-by-page, xscale, font-size, font-size-xscale, adaptive-margins, sclx\n"
       "  --shrink NAME              none, standard, test\n"
       "  --stretch-policy NAME      Declarative stretch policy override\n"
@@ -282,6 +286,7 @@ int main(int argc,char** argv) {
     options.resources=DIGITALKHATT_METAFONT_RESOURCES;
     options.pdfResources=DIGITALKHATT_PDF_RESOURCES;
     fs::path output="mushaf.pdf", extraConfig, placementData, reviewWordsFile, layoutBinary;
+    bool explicitJustifier = false;
     bool bottomMarginControlsHeight = false;
     std::optional<double> paperHeightOverride;
     // Config is the base; command-line options override it regardless of order.
@@ -308,7 +313,7 @@ int main(int argc,char** argv) {
       else if (arg=="--layout-binary") layoutBinary=value();
       else if (arg=="--output" || arg=="-o") output=value();
       else if (arg=="--layout") options.layout=value();
-      else if (arg=="--justifier") options.justifier=value();
+      else if (arg=="--justifier") { options.justifier=value(); explicitJustifier=true; }
       else if (arg=="--style") options.style=value();
       else if (arg=="--shrink") options.shrink=value();
       else if (arg=="--stretch-policy") options.stretchPolicy=value();
@@ -411,6 +416,12 @@ int main(int argc,char** argv) {
     if (options.layout=="v4" || options.layout=="v4_layout") options.layout="qpc_v4_layout";
     if (!std::isfinite(options.emScale) || options.emScale<=0 || options.emScale>5 ||
         options.textWidth<1 || options.textWidth>100000) throw std::runtime_error("Invalid numeric option");
+    const auto requestedEngine = options.justifier;
+    if (!explicitJustifier && migrateLegacyJustifier(options))
+      std::cerr << "Migrating saved " << requestedEngine << " to decl-policy (shrink policy "
+                << options.shrinkPolicy << "). To replay the original engine, build with "
+                << "-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON\n";
+    const auto engine=parseJustifier(options.justifier);
     finalizeSolverSettings(options);
     if (options.pageLayout) {
       if (bottomMarginControlsHeight) options.pageLayout->setBottomMargin(options.pageLayout->bottomMargin);
@@ -483,7 +494,6 @@ int main(int argc,char** argv) {
     layout.complexChainFormat=feayy::complex_chain::checkedOutputFormat(options.complexFormat);
     for (const auto& name:options.disabledLookups) layout.setLookupDisabled(name,true);
     layout.loadLookupFile(options.features);
-    const auto engine=parseJustifier(options.justifier);
     layout.applyJustification=engine!=JustType::None;
     JustOption just{engine,parseStyle(options.style),parseShrink(options.shrink)};
     const auto policy=[&](const auto& list,const std::string& name) {

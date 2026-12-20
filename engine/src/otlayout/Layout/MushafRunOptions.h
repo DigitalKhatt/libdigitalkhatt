@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include "OtLayout.h"
+#include "digitalkhatt/justify/PageJustifier.h"
 #include "digitalkhatt/layout/OptParamValidation.h"
 
 namespace digitalkhatt {
@@ -54,11 +55,33 @@ inline std::string justifierName(JustType value) {
     default: throw std::runtime_error("Unsupported justification engine");
   }
 }
-inline JustType parseJustifier(const std::string& name) {
+inline JustType storedJustifier(const std::string& name) {
   for (auto value : {JustType::None, JustType::HarfBuzz, JustType::Madina, JustType::IndoPak,
       JustType::Experimental, JustType::Experimental2, JustType::DeclPolicy})
     if (name == justifierName(value)) return value;
   throw std::runtime_error("Unknown justifier: " + name);
+}
+inline JustType parseJustifier(const std::string& name) {
+  auto type = storedJustifier(name);
+  justify::requireAvailableJustifier(type);
+  return type;
+}
+
+// Only migrate persisted selections. Explicit requests for an unavailable
+// engine must fail, so a comparison cannot silently switch algorithms.
+inline bool migrateLegacyJustifier(MushafRunOptions& run) {
+  if (justify::legacyJustifiersEnabled || !justify::isLegacyJustifier(storedJustifier(run.justifier)))
+    return false;
+  if (run.shrinkPolicy.empty()) {
+    if (run.style == "sclx") run.shrinkPolicy = "sclx";
+    else if (run.shrink == "standard") run.shrinkPolicy = "standard";
+    else if (run.shrink == "none") run.shrinkPolicy = "scale";
+    else if (run.shrink == "test") run.shrinkPolicy = "all_sk01_20";
+    else throw std::invalid_argument("Unknown shrink option: " + run.shrink);
+  }
+  run.justifier = "decl-policy";
+  run.shrink = "none";
+  return true;
 }
 inline std::string styleName(JustStyle value) {
   switch (value) {

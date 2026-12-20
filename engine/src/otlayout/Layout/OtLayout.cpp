@@ -2179,8 +2179,7 @@ std::vector<LineLayoutInfo> OtLayout::justifyPage(double emScale, int pageWidth,
 
   if (justStyle == JustStyle::AdaptiveMargins && justType != JustType::DeclPolicy) throw std::invalid_argument("AdaptiveMargins requires the DeclPolicy justifier");
 
-  if (justType == JustType::Madina || justType == JustType::IndoPak || justType == JustType::Experimental ||
-      justType == JustType::Experimental2 || justType == JustType::DeclPolicy) {
+  if (justType == JustType::DeclPolicy || digitalkhatt::justify::isLegacyJustifier(justType)) {
     return justifyPageUsingFeatures(emScale, pageWidth, lines, newFace, tajweedColor, cluster_level, justOption, mushafLayout);
   }
 

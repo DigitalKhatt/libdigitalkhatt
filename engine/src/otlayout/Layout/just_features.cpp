@@ -6,14 +6,10 @@
 
 #include <algorithm>
 
-#include <digitalkhatt/justify/FeatureJustifier.h>
-#include <digitalkhatt/justify/declpolicy/DeclPolicyPageJustifier.h>
+#include <digitalkhatt/justify/PageJustifier.h>
 
 namespace {
 
-// Adapts the real (Qt) OtLayout to the small interface digitalkhatt::justify::FeatureJustifier
-// needs, so the justification/regex algorithm itself (lib/digitalkhatt/src/justify/FeatureJustifier.cpp)
-// has no Qt dependency.
 class QtOtLayoutFontProvider final : public digitalkhatt::justify::FeatureJustificationLayout {
  public:
   explicit QtOtLayoutFontProvider(OtLayout& layout, bool dependentMarks) : layout_(layout), dependentMarks_(dependentMarks) {
@@ -108,16 +104,6 @@ std::vector<LineLayoutInfo> OtLayout::justifyPageUsingFeatures(double emScale, i
                                                                JustOption justOption, std::string mushafLayout) {
   QtOtLayoutFontProvider fontProvider(*this, justOption.justType == JustType::DeclPolicy);
 
-  // The declarative engine is a separate justifier, not a branch inside the
-  // feature one: it runs the declarative policy and nothing else.
-  if (justOption.justType == JustType::DeclPolicy) {
-    digitalkhatt::justify::DeclPolicyPageJustifier justifier(fontProvider);
-    return justifier.justifyPage(emScale, pageWidth, lines, newFace, tajweedColor, cluster_level,
-                                 justOption, mushafLayout);
-  }
-
-  digitalkhatt::justify::FeatureJustifier justifier(fontProvider);
-
-  return justifier.justifyPage(emScale, pageWidth, lines, newFace, tajweedColor, cluster_level,
-                               justOption, mushafLayout);
+  return digitalkhatt::justify::justifyFeaturePage(fontProvider, emScale, pageWidth, lines, newFace,
+                                                  tajweedColor, cluster_level, justOption, mushafLayout);
 }

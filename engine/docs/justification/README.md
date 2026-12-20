@@ -9,6 +9,9 @@ space. [Illustrated examples in TUGboat](https://www.tug.org/TUGboat/tb42-3/tb13
 | Method | Mushaf CLI `--justifier` values | How the engine chooses adjustments |
 | --- | --- | --- |
 | [JTST](JTST.md) | `harfbuzz` | DigitalKhatt’s HarfBuzz fork follows the font’s ordered stretch or shrink steps. |
-| [Feature-based justification](feature-based.md) | `madina`, `indopak`, `experimental`, `experimental2` | Each policy chooses which letters and joins to try. The shared justifier applies per-character OpenType features and measures the resulting width. |
 | [Declarative policy](../declpolicy/README.md) | `decl-policy` | The engine matches joining contexts and applies the actions and priorities in the font’s `table(justdfa)` policy. |
 | Natural width | `none` | Ordinary shaping gives the natural line width. |
+
+[Legacy feature-based justification](feature-based.md) is optional. Build with
+`-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON` to add `madina`, `indopak`,
+`experimental` and `experimental2` to the CLI and VisualMetaFont.

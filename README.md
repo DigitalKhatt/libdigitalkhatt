@@ -44,3 +44,10 @@ This project is sponsored by [@tarteelAI](https://github.com/TarteelAI).
 ## Line justification
 
 DigitalKhatt adjusts letterforms and spacing to fit each line to its target width. [Line justification](engine/docs/justification/README.md)
+
+The default build supports `--justifier decl-policy`, `harfbuzz` and `none`.
+To use a font that needs the [legacy engines](engine/docs/justification/feature-based.md),
+configure the engine or the parent workspace with
+`-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON` and rebuild the tools and editor.
+This adds Madina, IndoPak, Experimental and Experimental2. The option defaults
+to `OFF`. It has no effect on font-defined stretch policies named `experimental`.

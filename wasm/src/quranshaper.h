@@ -271,11 +271,18 @@ public:
     }
 
     const double emScale = (1 << OtLayout::SCALEBY) * fontScalePerc;
+    const auto& catalog = layout->compiledJustificationCatalog;
+    JustOption options{JustType::HarfBuzz, JustStyle::XScale};
+    if (catalog && catalog->pagePolicy && catalog->linePolicy) {
+      options.justType = JustType::DeclPolicy;
+      // Preserve Standard shrinking where available, else use the font default.
+      options.justShrinkPolicy = catalog->shrinkPolicyIndex("standard");
+    }
+    layout->applyJustification = true;
     auto page = layout->justifyPage(
         emScale, pageWidth, linesToJustify, pageIndex == 0, tajweedColor,
         HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
-        {JustType::Experimental2, JustStyle::XScale, ShrinkType::Standard},
-        "qpc_v2_layout");
+        options, "qpc_v2_layout");
 
     if (pageIndex == 0 || pageIndex == 1) {
       for (std::size_t i = 1; i < page.size(); ++i) {

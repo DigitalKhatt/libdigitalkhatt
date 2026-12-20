@@ -82,6 +82,15 @@ class FeatureJustificationLayout {
   JustificationTraceCallback justificationTraceCallback_;
 };
 
+// Keep the serialized JustType values stable in both builds.
+constexpr bool isLegacyJustifier(JustType type) {
+  return type == JustType::Madina || type == JustType::IndoPak ||
+         type == JustType::Experimental || type == JustType::Experimental2;
+}
+
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+inline constexpr bool legacyJustifiersEnabled = true;
+
 class FeatureJustifier {
  public:
   explicit FeatureJustifier(FeatureJustificationLayout& layout) : layout_(layout) {}
@@ -99,5 +108,9 @@ class FeatureJustifier {
  private:
   FeatureJustificationLayout& layout_;
 };
+
+#else
+inline constexpr bool legacyJustifiersEnabled = false;
+#endif
 
 }  // namespace digitalkhatt::justify

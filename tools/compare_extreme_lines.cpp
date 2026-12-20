@@ -2083,7 +2083,11 @@ void usage(const char* program) {
                "                     kashida/terminal rank the largest individual added nominal advance\n"
                "                     in font units (1000/em), excluding GPOS and page scaling; all pages are justified\n"
                "                     terminal includes the expanded-form substitution; kashida measures axis extension\n"
-               "  --justifier NAME   decl-policy or experimental2 (default decl-policy)\n"
+               "  --justifier NAME   decl-policy (default)"
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+               " or experimental2"
+#endif
+               "\n"
                "  --text-width N    Nominal text width; must agree with explicitly supplied page geometry\n"
                "  --page-width N    Physical page width in font units (default 17000)\n"
                "  --left-margin N   Nominal left margin in font units (default 300)\n"
@@ -2397,7 +2401,11 @@ int compareMedinaV4(int argc, char** argv) {
       last = dash == std::string::npos ? first : parseGeometryValue(range.substr(dash + 1), arg);
     } else if (arg == "-h" || arg == "--help") {
       std::cout << "Usage: " << argv[0] << " madina-v4 --catalog FILE -o FILE.pdf [options] madina.mp\n"
-                   "  --justifier decl-policy|None  (default decl-policy, Experimental for legacy comparisons)\n"
+                   "  --justifier decl-policy|None"
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+                   "|Experimental"
+#endif
+                   "  (default decl-policy)\n"
                    "  --page-fitting XScale|None     (default XScale)\n"
                    "  --shrink Standard|None         (default Standard, None uses scale with decl-policy)\n"
                    "  --count N   Proof lines ranked by remaining overflow before page fitting (default 8)\n"
@@ -2625,7 +2633,7 @@ int main(int argc, char** argv) {
         if (name == "decl-policy" || name == "fixed-slot")
           engine = JustType::DeclPolicy;
         else if (name == "experimental2")
-          engine = JustType::Experimental2;
+          engine = digitalkhatt::parseJustifier(name);
         else
           throw std::runtime_error("--justifier must be decl-policy or experimental2");
       } else if (arg == "--font-size-scale") {

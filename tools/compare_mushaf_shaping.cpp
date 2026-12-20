@@ -28,8 +28,7 @@
 #include "Layout/OtLayout.h"
 #include "MPFont.h"
 #include "MushafCorpus.h"
-#include "digitalkhatt/justify/FeatureJustifier.h"
-#include "digitalkhatt/justify/declpolicy/DeclPolicyPageJustifier.h"
+#include "digitalkhatt/justify/PageJustifier.h"
 #include "qurantext/quran.h"
 
 namespace fs = std::filesystem;
@@ -726,8 +725,6 @@ std::size_t runSnapshot(OpenTypeProvider& provider, const std::vector<std::vecto
     writeSnapshotHeader(out, engineName, firstPage, lastPage, withGlyphs);
   }
 
-  digitalkhatt::justify::FeatureJustifier featureJustifier(provider);
-  digitalkhatt::justify::DeclPolicyPageJustifier declPolicyJustifier(provider);
   bool newFace = true;
   std::size_t differingLines = 0;
   std::size_t comparedLines = 0;
@@ -750,15 +747,9 @@ std::size_t runSnapshot(OpenTypeProvider& provider, const std::vector<std::vecto
     const auto started = std::chrono::steady_clock::now();
     const auto laidOut =
         live ? live->justifyPage(scale, pageWidth, lines, newFace, false,
-                  HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, options, "qpc_v1_layout") : engine == JustType::DeclPolicy
-            ? declPolicyJustifier.justifyPage(
-                  scale, pageWidth, lines, newFace, false,
-                  HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, options,
-                  "qpc_v1_layout")
-            : featureJustifier.justifyPage(
-                  scale, pageWidth, lines, newFace, false,
-                  HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, options,
-                  "qpc_v1_layout");
+                  HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, options, "qpc_v1_layout")
+             : digitalkhatt::justify::justifyFeaturePage(provider, scale, pageWidth, lines, newFace, false,
+                   HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, options, "qpc_v1_layout");
     shapingTime += std::chrono::steady_clock::now() - started;
     newFace = false;
     auto* namingFont = live ? live->createFont(1, false) : provider.createFont(1, false);
@@ -871,13 +862,20 @@ void usage(const char* program) {
                "  --tolerance N        Position tolerance in 1/256 font units\n"
                "  --trace-shrink P:L   Print cumulative sk01-sk20 widths\n"
                "  --trace-candidates P:L  Print candidate-pool decisions as JSON lines\n"
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+               "  --legacy             Compare live and OpenType with the legacy engine\n"
                "  --decl-policy        Compare Experimental2 with declarative-policy justification\n"
                "  --same-provider      Run both engines on one OpenType provider and print timings\n"
+#endif
                "  --snapshot PATH      Record one engine's own output as a golden file\n"
                "  --check-snapshot PATH  Compare this run against such a file\n"
                "  --snapshot-glyphs    Include per-glyph detail when recording\n"
                "  --snapshot-live      Snapshot live rendering, including positioning provenance\n"
-               "  --snapshot-engine E  decl-policy (default), experimental2, or harfbuzz\n"
+               "  --snapshot-engine E  decl-policy (default) or harfbuzz"
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
+               " or experimental2"
+#endif
+               "\n"
                "  --stretch-policy NAME  Override the declarative stretchpolicy named by linepolicy\n"
                "  --shrink-policy NAME  Override the declarative shrinkpolicy named by linepolicy\n"
                "  --fail-on-difference Return exit status 3 when differences exist\n"
@@ -942,6 +940,7 @@ int main(int argc, char** argv) {
     int lastPage = 604;
     int tolerance = 1;
     bool failOnDifference = false;
+    bool legacy = false;
     bool compareDeclPolicy = false;
     bool sameProvider = false;
     fs::path snapshotPath;
@@ -986,6 +985,8 @@ int main(int argc, char** argv) {
         tolerance = std::stoi(value());
       } else if (arg == "--fail-on-difference") {
         failOnDifference = true;
+      } else if (arg == "--legacy") {
+        legacy = true;
       } else if (arg == "--decl-policy" || arg == "--dfa") {
         compareDeclPolicy = true;
       } else if (arg == "--same-provider") {
@@ -1047,6 +1048,10 @@ int main(int argc, char** argv) {
         throw std::runtime_error("Too many positional arguments");
       }
     }
+    if (legacy || compareDeclPolicy || snapshotEngine == JustType::Experimental2)
+      digitalkhatt::justify::requireAvailableJustifier(JustType::Experimental2);
+    if ((legacy && compareDeclPolicy) || ((legacy || compareDeclPolicy) && !snapshotPath.empty()))
+      throw std::runtime_error("Select one comparison or snapshot mode");
     if (project.empty() || otf.empty()) {
       usage(argv[0]);
       return 2;
@@ -1067,8 +1072,18 @@ int main(int argc, char** argv) {
     const auto* catalog = sourceLayout.compiledJustificationCatalog
                               ? &*sourceLayout.compiledJustificationCatalog
                               : nullptr;
-    const bool runsDeclPolicy = !snapshotPath.empty() ? snapshotEngine == JustType::DeclPolicy : compareDeclPolicy;
+    const bool runsDeclPolicy = !snapshotPath.empty() ? snapshotEngine == JustType::DeclPolicy : !legacy;
     if (!snapshotPath.empty() && snapshotEngine == JustType::HarfBuzz && !snapshotLive) throw std::runtime_error("the HarfBuzz snapshot engine requires --snapshot-live");
+    // Old Madina's native staged_pool continues glyph parameters that an
+    // OpenType provider cannot store. Compare both sides with the font's
+    // portable recipes. Live-only snapshots retain the native defaults.
+    if (runsDeclPolicy && (snapshotPath.empty() || !snapshotLive) && catalog &&
+        catalog->stretchPolicyIndex("fixed_steps") >= 0) {
+      if (stretchPolicyName.empty()) stretchPolicyName = "fixed_steps";
+      if (shrinkPolicyName.empty() && catalog->shrinkPolicyIndex("standard") >= 0)
+        shrinkPolicyName = "standard";
+      std::cout << "OpenType comparison policies: " << stretchPolicyName << " / " << shrinkPolicyName << '\n';
+    }
     int stretchPolicy = -1;
     if (!stretchPolicyName.empty()) {
       if (!runsDeclPolicy) throw std::runtime_error("--stretch-policy requires a declarative-policy comparison");
@@ -1085,8 +1100,6 @@ int main(int argc, char** argv) {
     }
 
     OpenTypeProvider otProvider(otf, catalog, sourceLayout.interLineSpacing());
-    digitalkhatt::justify::FeatureJustifier otJustifier(otProvider);
-    digitalkhatt::justify::DeclPolicyPageJustifier otDeclPolicyJustifier(otProvider);
     const bool v4 = layoutName == "qpc_v4_layout";
     if (v4 && (!snapshotPath.empty() || compareDeclPolicy))
       throw std::runtime_error("Use the Madina v4 layout for the live/OpenType feature comparison");
@@ -1120,10 +1133,11 @@ int main(int argc, char** argv) {
       return failOnDifference && differing != 0 ? 3 : 0;
     }
 
-    const JustOption sourceOptions{v4 ? JustType::Experimental : JustType::Experimental2,
-                                   v4 ? v4Style : JustStyle::FontSizeXScale, ShrinkType::Standard};
-    const JustOption otOptions{compareDeclPolicy ? JustType::DeclPolicy : sourceOptions.justType,
-                               sourceOptions.justStyle, ShrinkType::Standard, stretchPolicy, shrinkPolicy};
+    const auto style = v4 ? v4Style : JustStyle::FontSizeXScale;
+    const JustOption declarative{JustType::DeclPolicy, style, ShrinkType::None, stretchPolicy, shrinkPolicy};
+    const JustOption previous{v4 ? JustType::Experimental : JustType::Experimental2, style, ShrinkType::Standard};
+    const auto sourceOptions = legacy || compareDeclPolicy ? previous : declarative;
+    const auto otOptions = legacy ? previous : declarative;
     const double scale = (1 << OtLayout::SCALEBY) * OtLayout::EMSCALE;
     const int pageWidth = OtLayout::TextWidth << OtLayout::SCALEBY;
     std::size_t comparedGlyphs = 0;
@@ -1132,7 +1146,7 @@ int main(int argc, char** argv) {
     std::size_t differingWidths = 0, liveOverfull = 0, otOverfull = 0;
     bool sourceNewFace = true;
     bool otNewFace = true;
-    std::chrono::steady_clock::duration regexTime{};
+    std::chrono::steady_clock::duration sourceTime{};
     std::chrono::steady_clock::duration targetTime{};
     int currentPage = 0;
     if (candidateTracePage != 0) {
@@ -1148,10 +1162,10 @@ int main(int argc, char** argv) {
                             : makeLines(text, page, pageWidth);
       std::vector<LineLayoutInfo> sourcePage;
       std::vector<LineLayoutInfo> otPage;
-      auto runRegex = [&] {
+      auto runSource = [&] {
         const auto start = std::chrono::steady_clock::now();
         if (sameProvider) {
-          sourcePage = otJustifier.justifyPage(
+          sourcePage = digitalkhatt::justify::justifyFeaturePage(otProvider,
               scale, pageWidth, lines, sourceNewFace, false,
               HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, sourceOptions,
               layoutName);
@@ -1161,20 +1175,13 @@ int main(int argc, char** argv) {
               HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, sourceOptions,
               layoutName);
         }
-        regexTime += std::chrono::steady_clock::now() - start;
+        sourceTime += std::chrono::steady_clock::now() - start;
         sourceNewFace = false;
       };
       auto runTarget = [&] {
         const auto start = std::chrono::steady_clock::now();
-        otPage = compareDeclPolicy
-                     ? otDeclPolicyJustifier.justifyPage(
-                           scale, pageWidth, lines, otNewFace, false,
-                           HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
-                           otOptions, layoutName)
-                     : otJustifier.justifyPage(
-                           scale, pageWidth, lines, otNewFace, false,
-                           HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
-                           otOptions, layoutName);
+        otPage = digitalkhatt::justify::justifyFeaturePage(otProvider, scale, pageWidth, lines, otNewFace,
+            false, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES, otOptions, layoutName);
         otNewFace = false;
         targetTime += std::chrono::steady_clock::now() - start;
       };
@@ -1182,9 +1189,9 @@ int main(int argc, char** argv) {
       // from running second on warmed layout/font caches.
       if (sameProvider && (page - firstPage) % 2 != 0) {
         runTarget();
-        runRegex();
+        runSource();
       } else {
-        runRegex();
+        runSource();
         runTarget();
       }
 
@@ -1276,18 +1283,18 @@ int main(int argc, char** argv) {
       hb_font_destroy(namingFont);
       std::cout << "Compared page " << page << '\n';
     }
-    const auto regexMs =
-        std::chrono::duration<double, std::milli>(regexTime).count();
+    const auto sourceMs =
+        std::chrono::duration<double, std::milli>(sourceTime).count();
     const auto targetMs =
         std::chrono::duration<double, std::milli>(targetTime).count();
     std::cout << "Compared glyphs: " << comparedGlyphs << '\n'
               << "Differing glyphs: " << differingGlyphs << '\n'
               << "Differing lines: " << differingLines << '\n'
-              << "Regex justification time: " << regexMs << " ms\n"
+              << "Source justification time: " << sourceMs << " ms\n"
               << (compareDeclPolicy ? "Declarative-policy justification time: "
                              : "OpenType justification time: ")
               << targetMs << " ms\n"
-              << "Target/regex time ratio: " << targetMs / regexMs << '\n'
+              << "Target/source time ratio: " << targetMs / sourceMs << '\n'
               << "Report: " << fs::absolute(output) << '\n';
     if (v4)
       std::cout << "Differing body line widths: " << differingWidths << '\n'
