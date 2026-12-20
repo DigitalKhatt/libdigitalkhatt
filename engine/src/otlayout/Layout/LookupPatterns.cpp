@@ -107,9 +107,9 @@ PatternPreview previewLookupPattern(OtLayout& layout, const std::string& name,
                                     bool preceding) {
   if (sequence.empty() || sequence.size() > 256 || sequence.size() != parameters.size())
     throw std::invalid_argument("Invalid glyph pattern");
-  layout.getGPOS();
+  layout.prepareLookupPreview();
   const auto selected = layout.gposlookupsIndexByName.at(name);
-  hb_font_t* font = layout.createFont(1, true);
+  hb_font_t* font = layout.createFont(1, false);
   hb_buffer_t* buffer = hb_buffer_create();
   struct Cleanup {
     hb_font_t* font;

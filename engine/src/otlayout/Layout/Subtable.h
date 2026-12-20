@@ -104,6 +104,8 @@ struct Subtable {
 
   void markDirty() noexcept {
     isDirty = true;
+    if (m_layout->previewChange_ == OtLayout::PreviewChange::None)
+      m_layout->previewChange_ = OtLayout::PreviewChange::Positioning;
   }
 
   std::string name;

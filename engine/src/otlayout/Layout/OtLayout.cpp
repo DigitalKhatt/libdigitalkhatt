@@ -1183,7 +1183,7 @@ OtLayout::~OtLayout() {
 }
 
 void OtLayout::setDisabled(Lookup* lookup) {
-  disabledLookups.insert(lookup->name);
+  setLookupDisabled(lookup, true);
 }
 
 void OtLayout::setLookupDisabled(Lookup* lookup, bool disabled) {
@@ -1191,11 +1191,9 @@ void OtLayout::setLookupDisabled(Lookup* lookup, bool disabled) {
 }
 
 void OtLayout::setLookupDisabled(std::string lookupName, bool disabled) {
-  if (disabled) {
-    disabledLookups.insert(std::move(lookupName));
-  } else {
-    disabledLookups.erase(lookupName);
-  }
+  const bool changed = disabled ? disabledLookups.insert(std::move(lookupName)).second
+                                : disabledLookups.erase(lookupName) != 0;
+  if (changed) previewChange_ = PreviewChange::Rebuild;
 }
 
 void OtLayout::generateSubstEquivGlyphs() {
@@ -1394,10 +1392,9 @@ void OtLayout::parseFeatureFile(std::string fileName) {
 
   prepareAnchorResolution();
 
-  if (face != nullptr) {
-    hb_face_destroy(face);
-    face = nullptr;
-  }
+  hb_face_destroy(face);
+  face = nullptr;
+  previewChange_ = PreviewChange::Rebuild;
 }
 bool OtLayout::parseCppLookup(const std::string& lookupName) {
   Lookup* newlookup = automedina->getLookup(lookupName);
@@ -1430,6 +1427,8 @@ void OtLayout::saveParameters(ParameterJsonObject& json) const {
   }
 }
 void OtLayout::readParameters(const ParameterJsonObject& json) {
+  // Bulk parameter loads can replace many rows without individual markDirty calls.
+  previewChange_ = PreviewChange::Rebuild;
   for (auto lookup : lookups) {
     if (!lookup->isGsubLookup()) {
       const auto found = json.find(lookup->name);
@@ -1457,13 +1456,30 @@ void OtLayout::addClass(std::string name, std::unordered_set<std::string> set, b
   }
   automedina->classes[name] = std::move(set);
 }
+
+void OtLayout::resetFace(hb_reference_table_func_t tables) {
+  hb_face_destroy(face);
+  face = hb_face_create_for_tables(tables, this, nullptr);
+  hb_face_set_upem(face, 1000);
+  previewChange_ = PreviewChange::None;
+}
+
+void OtLayout::prepareLookupPreview() {
+  refreshPositioning();
+  // HarfBuzz loads each table lazily. Resolve indices before the inspector
+  // looks up the selected rule, without serializing the tables a second time.
+  hb_ot_layout_has_substitution(face);
+  hb_ot_layout_has_positioning(face);
+}
+
 void OtLayout::refreshPositioning() {
+  // One edit may redraw multiple inspectors, width samples and the page.
+  if (face && previewChange_ == PreviewChange::None) return;
   // Keep existing fonts and shape plans immutable. Give the next preview a
   // fresh face wrapper over the same GSUB and the reassembled GPOS. GDEF
   // must still see any new variation indices allocated by edited anchors.
-  if (!face || !extended || gsublookups.empty() || gposlookups.empty()) {
-    hb_face_destroy(face);
-    face = nullptr;
+  if (previewChange_ == PreviewChange::Rebuild || !face || !extended || gsublookups.empty() || gposlookups.empty()) {
+    resetFace(harfbuzzGetTables);
     return;
   }
 
@@ -1474,9 +1490,7 @@ void OtLayout::refreshPositioning() {
     const auto& bytes = tag == HB_OT_TAG_GSUB ? layout.gsub_array : layout.gpos_array;
     return hb_blob_create(reinterpret_cast<const char*>(bytes.data()), bytes.size(), HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr);
   };
-  hb_face_destroy(face);
-  face = hb_face_create_for_tables(tables, this, nullptr);
-  hb_face_set_upem(face, 1000);
+  resetFace(tables);
 }
 
 hb_font_t* OtLayout::createFont(double emScale, bool newFace) {
@@ -1486,15 +1500,7 @@ hb_font_t* OtLayout::createFont(double emScale, bool newFace) {
 hb_font_t* OtLayout::createFont(double emScale, bool newFace, bool nativePositioning) {
   int upem = 1000;
 
-  if (newFace || face == nullptr) {
-    if (face != nullptr) {
-      hb_face_destroy(face);
-      face = nullptr;
-    }
-
-    face = hb_face_create_for_tables(harfbuzzGetTables, this, 0);
-    hb_face_set_upem(face, upem);
-  }
+  if (newFace || !face || previewChange_ == PreviewChange::Rebuild) resetFace(harfbuzzGetTables);
 
   hb_font_t* font = hb_font_create(face);
   hb_font_set_ppem(font, upem, upem);

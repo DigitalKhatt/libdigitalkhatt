@@ -170,6 +170,7 @@ class OtLayout {
   friend class Automedina;
   friend class GlyphVis;
   friend class ToOpenType;
+  friend struct Subtable;
 
  public:
   // Default geometry for legacy consumers. Live layout uses pageLayout().
@@ -233,6 +234,8 @@ class OtLayout {
   // Native preview after value-only edits. Call markDirty() on each edited
   // subtable first. Structural edits still require a full face refresh.
   void refreshPositioning();
+  // Keep lookup indices and the inspector's HarfBuzz face in sync.
+  void prepareLookupPreview();
   digitalkhatt::ByteBuffer getGDEF();
 
  public:
@@ -383,7 +386,10 @@ class OtLayout {
   float normalToParameter(unsigned int code, float tatweel, bool left);
   inline static constexpr int AlternateScratchCode = 0xF0000;
   bool isExtended() const { return extended; }
-  void setExtended(bool value) { extended = value; }
+  void setExtended(bool value) {
+    if (extended != value) previewChange_ = PreviewChange::Rebuild;
+    extended = value;
+  }
 
   std::unordered_set<std::uint16_t> getSubsts(int charCode);
 
@@ -430,6 +436,9 @@ class OtLayout {
   void jutifyLine_old(hb_font_t* shapefont, hb_buffer_t* buffer, int lineWidth, double emScale, bool tajweedColor);
 
   bool extended = true;
+  enum class PreviewChange { None, Positioning, Rebuild };
+  PreviewChange previewChange_ = PreviewChange::None;
+  void resetFace(hb_reference_table_func_t tables);
 
   std::vector<Lookup*> tables;
 

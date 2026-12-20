@@ -117,6 +117,17 @@ int main(int argc, char** argv) {
     auto after = describeAnchor(layout, target, {});
     require(after.resolved == basePoint.resolved + Point{20, -10},
             "Dragging must account for the function's adjustment response");
+    auto editedPreview = previewLookupPattern(layout, markLookup, sequence, params, false);
+    require(editedPreview.glyphs[1].x == preview.glyphs[1].x + 20 &&
+                editedPreview.glyphs[1].y == preview.glyphs[1].y - 10,
+            "A pattern edit must refresh neutral anchors");
+    auto* editedFace = hb_face_reference(layout.face);
+    auto varied = params;
+    varied[0].lefttatweel = 1;
+    previewLookupPattern(layout, markLookup, sequence, varied, true);
+    layout.refreshPositioning();
+    require(layout.face == editedFace, "Width samples and page refresh must share one edited face");
+    hb_face_destroy(editedFace);
     setAnchorAdjustment(layout, target, original);
     auto unchanged = previewLookupPattern(layout, markLookup, sequence, params, false);
     require(unchanged.glyphs[1].x == preview.glyphs[1].x &&
