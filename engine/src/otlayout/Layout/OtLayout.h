@@ -230,6 +230,9 @@ class OtLayout {
 
   digitalkhatt::ByteBuffer getGSUB();
   digitalkhatt::ByteBuffer getGPOS();
+  // Native preview after value-only edits. Call markDirty() on each edited
+  // subtable first. Structural edits still require a full face refresh.
+  void refreshPositioning();
   digitalkhatt::ByteBuffer getGDEF();
 
  public:
@@ -402,7 +405,7 @@ class OtLayout {
   std::map<std::string, std::set<std::uint16_t>> allGsubFeatures;
   digitalkhatt::justify::FeatureJustificationLayout::JustificationTraceCallback justificationTraceCallback_;
 
-  digitalkhatt::ByteBuffer getGSUBorGPOS(bool isgsub, std::vector<Lookup*>& lookups, std::map<std::string, std::set<std::uint16_t>>& allFeatures, std::map<std::string, int>& lookupsIndexByName);
+  digitalkhatt::ByteBuffer getGSUBorGPOS(bool isgsub, std::vector<Lookup*>& lookups, std::map<std::string, std::set<std::uint16_t>>& allFeatures, std::map<std::string, int>& lookupsIndexByName, bool positioningEdit = false);
   digitalkhatt::ByteBuffer getFeatureList(const std::map<std::string, std::set<std::uint16_t>>& allFeatures);
   digitalkhatt::ByteBuffer getScriptList(int featureCount);
 

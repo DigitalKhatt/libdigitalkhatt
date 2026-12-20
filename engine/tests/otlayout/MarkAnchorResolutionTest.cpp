@@ -51,6 +51,10 @@ int main(int argc, char** argv) {
       feayy::FeaContext context(&layout);
       feayy::Driver driver(context);
       if (!driver.parse_string(R"(
+          lookup test.advance {
+            feature kern;
+            pos alef.isol <0 0 15 0>;
+          } test.advance;
           lookup test.explicit {
             feature mark;
             pos base [alef.isol] <anchor 10 900> markClass fatha <anchor 0 0> @test;
@@ -61,6 +65,7 @@ int main(int argc, char** argv) {
       )")) throw std::runtime_error("Cannot parse explicit anchor test");
       feayy::LookupDefinitionVisitor visitor(&layout, context);
       context.lookups.at("test.explicit")->accept(visitor);
+      context.lookups.at("test.advance")->accept(visitor);
       const auto& parts = layout.lookups.at(layout.lookupsIndexByName.at("test.explicit"))->subtables;
       if (parts.size() != 3) throw std::runtime_error("Only disjoint bases with identical marks may share a subtable");
       auto* first = dynamic_cast<MarkBaseSubtable*>(parts.front());
@@ -96,6 +101,33 @@ int main(int argc, char** argv) {
       page.reset(layout.createPageFont(1, false, true));
       if (origin(0.375) != 13) throw std::runtime_error("A new page must see edited mark origins");
       group.markfunction = {};
+
+      // A calculated row can depend on the edited row without being dirty
+      // itself, as in Old Madina's stretched fatha.
+      auto* dependent = static_cast<MarkBaseSubtable*>(parts.at(1));
+      dependent->classes.at("test").markfunction = [first](std::string name, std::string cls, Point, GlyphParameters params) {
+        return first->getMarkAnchor(name, cls, params);
+      };
+      layout.getGSUB();
+      const auto before = layout.getGPOS();
+      auto checkRefresh = [&](const auto& previous) {
+        layout.refreshPositioning();
+        const auto updated = layout.gpos_array;
+        if (updated == previous || updated != layout.getGPOS())
+          throw std::runtime_error("Positioning refresh disagrees with a full GPOS rebuild");
+        return updated;
+      };
+      group.markparameters["fatha"] = Point{25, 12};
+      first->markDirty();
+      const auto edited = checkRefresh(before);
+      auto* advance = static_cast<SingleAdjustmentSubtable*>(
+          layout.lookups.at(layout.lookupsIndexByName.at("test.advance"))->subtables.front());
+      advance->parameters[request.base_glyph_id].xAdvance = 42;
+      advance->markDirty();
+      const auto wider = checkRefresh(edited);
+      advance->parameters.clear();
+      advance->markDirty();
+      if (checkRefresh(wider) != edited) throw std::runtime_error("Undo left a stale advance");
     }
     Lookup lookup(&layout);
     lookup.name = "test.anchor.precedence";

@@ -996,7 +996,7 @@ static void forEachTableLookup(const OtLayout& layout, bool gsub, auto visit) {
 }
 
 digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup*>& lookups, std::map<std::string, std::set<std::uint16_t>>& allFeatures,
-                                                 std::map<std::string, int>& lookupsIndexByName) {
+                                                 std::map<std::string, int>& lookupsIndexByName, bool positioningEdit) {
   allFeatures.clear();
   lookupsIndexByName.clear();
   lookups.clear();
@@ -1031,9 +1031,22 @@ digitalkhatt::ByteBuffer OtLayout::getGSUBorGPOS(bool isgsub, std::vector<Lookup
     const auto subtables = lookup->getSubtables(extended);
     if (subtables.size() > 1) entry.subtables.reserve(subtables.size());
     for (auto* subtable : subtables) {
+      // An anchor callback may read adjustments from another lookup. Only
+      // reuse contextual rules and constant single adjustments during edits.
+      const bool reusable = extended && (lookup->type == Lookup::chainingpos ||
+          (lookup->type == Lookup::singleadjustment &&
+           static_cast<SingleAdjustmentSubtable*>(subtable)->functions.empty()));
+      if (positioningEdit && reusable && !subtable->isDirty) {
+        entry.subtables.push_back(subtable->openTypeSubTable);
+        continue;
+      }
       auto parts = !extended && subtable->isConvertible()
                        ? subtable->getConvertedOpenTypeTables()
                        : subtable->getOpenTypeTables(extended);
+      if (reusable) {
+        subtable->isDirty = parts.size() != 1;
+        if (!subtable->isDirty) subtable->openTypeSubTable = parts.front();
+      }
       if (subtables.size() == 1)
         entry.subtables = std::move(parts);
       else
@@ -1164,7 +1177,7 @@ OtLayout::~OtLayout() {
   }
   clearAlternates();
 
-  delete face;
+  hb_face_destroy(face);
   delete automedina;
   delete toOpenType;
 }
@@ -1444,6 +1457,28 @@ void OtLayout::addClass(std::string name, std::unordered_set<std::string> set, b
   }
   automedina->classes[name] = std::move(set);
 }
+void OtLayout::refreshPositioning() {
+  // Keep existing fonts and shape plans immutable. Give the next preview a
+  // fresh face wrapper over the same GSUB and the reassembled GPOS. GDEF
+  // must still see any new variation indices allocated by edited anchors.
+  if (!face || !extended || gsublookups.empty() || gposlookups.empty()) {
+    hb_face_destroy(face);
+    face = nullptr;
+    return;
+  }
+
+  gpos_array = getGSUBorGPOS(false, gposlookups, allGposFeatures, gposlookupsIndexByName, true);
+  auto tables = [](hb_face_t* face, hb_tag_t tag, void* data) {
+    if (tag != HB_OT_TAG_GSUB && tag != HB_OT_TAG_GPOS) return harfbuzzGetTables(face, tag, data);
+    auto& layout = *static_cast<OtLayout*>(data);
+    const auto& bytes = tag == HB_OT_TAG_GSUB ? layout.gsub_array : layout.gpos_array;
+    return hb_blob_create(reinterpret_cast<const char*>(bytes.data()), bytes.size(), HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr);
+  };
+  hb_face_destroy(face);
+  face = hb_face_create_for_tables(tables, this, nullptr);
+  hb_face_set_upem(face, 1000);
+}
+
 hb_font_t* OtLayout::createFont(double emScale, bool newFace) {
   return createFont(emScale, newFace, false);
 }
