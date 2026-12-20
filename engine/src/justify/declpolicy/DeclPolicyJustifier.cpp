@@ -138,11 +138,13 @@ void recordOpportunity(const SelectionPolicy& selection, const Opportunity& oppo
   if (choice != nullptr && !choice->record.empty()) records.insert_or_assign(choice->record, position);
 }
 
-std::vector<const Opportunity*> candidatesFor(const SelectionPolicy& selection, const WordRecognition& recognition, const std::map<std::string, DeclPolicyRecordedPosition>& records) {
+std::vector<const Opportunity*> candidatesFor(const SelectionPolicy& selection, const WordRecognition& recognition, const std::map<std::string, DeclPolicyRecordedPosition>* records) {
   std::vector<const Opportunity*> candidates;
-  if (!hasAllRecords(records, selection.requireRecorded) || hasAnyRecord(records, selection.forbidRecorded)) return candidates;
+  if (records && (!hasAllRecords(*records, selection.requireRecorded) || hasAnyRecord(*records, selection.forbidRecorded))) return candidates;
   for (const auto& opportunity : recognition.opportunities) {
-    if (passesRecordConstraints(selection, opportunity, records)) candidates.push_back(&opportunity);
+    const bool eligible = records ? passesRecordConstraints(selection, opportunity, *records)
+                                  : ruleSelection(selection, opportunity.rule) != nullptr;
+    if (eligible) candidates.push_back(&opportunity);
   }
   std::stable_sort(candidates.begin(), candidates.end(), [&](const auto* lhs, const auto* rhs) {
     if (lhs->subwordIndex != rhs->subwordIndex) return selection.lastSubwordFirst ? lhs->subwordIndex > rhs->subwordIndex : lhs->subwordIndex < rhs->subwordIndex;
@@ -173,7 +175,7 @@ std::vector<const Opportunity*> candidatesFor(const SelectionPolicy& selection, 
 
 }  // namespace
 
-bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, std::span<const PolicyPhase> phases, DeclPolicyExecutionState& state, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord) const {
+bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, std::span<const PolicyPhase> phases, DeclPolicyExecutionState& state, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord, CandidateWidthMode widthMode) const {
   if (!catalog_.dfa) throw std::runtime_error("compiled justification catalog has no DFA");
   if (state.stopped) return true;
   if (state.currentGlyphs.empty()) state.currentGlyphs.assign(glyphs.begin(), glyphs.end());
@@ -210,7 +212,7 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
         .matchOffset = opportunity.matchOffset,
     });
     if (result == FixedSlotActionResult::Positive) recordOpportunity(selection, opportunity, records);
-    if (result == FixedSlotActionResult::Positive && recognizeAcceptedWord) {
+    if (result == FixedSlotActionResult::Positive && recognizeAcceptedWord && !usesSourceSlots(widthMode)) {
       auto currentWord = recognizeAcceptedWord(wordIndex);
       recognizeWord(wordIndex, currentWord, *catalog_.dfa, predicateFacts, recognition[wordIndex]);
       std::erase_if(state.currentGlyphs, [&](const auto& glyph) { return glyph.wordIndex == wordIndex; });
@@ -219,17 +221,29 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
     return result;
   };
 
+  // Source matching selects a site before testing the recorded positions.
+  // Excluding a used site must not move a greedy match to a different pair.
+  // Selection and action guards are checked on every attempt in runOpportunity.
+  const bool preselect = usesSourceSlots(widthMode);
   const auto runFixedPhase = [&](const PolicyPhase& phase) {
     if (phase.selection >= catalog_.selections.size()) {
       throw std::runtime_error("compiled justification phase is invalid");
     }
     const auto& selection = catalog_.selections[phase.selection];
+    std::vector<std::vector<const Opportunity*>> matches;
+    if (preselect) {
+      matches.reserve(wordCount);
+      for (const auto& word : recognition) matches.push_back(candidatesFor(selection, word, nullptr));
+    }
     for (int level = 0; level < phase.levels; ++level) {
-      for (int wordIndex = 0; wordIndex < static_cast<int>(wordCount); ++wordIndex) {
-        for (const auto* opportunity : candidatesFor(selection, recognition[wordIndex], recordsByWord[wordIndex])) {
+      for (int ordinal = 0; ordinal < static_cast<int>(wordCount); ++ordinal) {
+        const int wordIndex = selection.reverseBest ? static_cast<int>(wordCount) - 1 - ordinal : ordinal;
+        std::vector<const Opportunity*> current;
+        if (!preselect) current = candidatesFor(selection, recognition[wordIndex], &recordsByWord[wordIndex]);
+        for (const auto* opportunity : preselect ? matches[wordIndex] : current) {
           const auto result = runOpportunity(selection, wordIndex, *opportunity);
           if (result == FixedSlotActionResult::Overflow) return true;
-          if (result == FixedSlotActionResult::Forbidden) continue;
+          if (result == FixedSlotActionResult::Forbidden && !selection.reverseBest) continue;
           break;
         }
       }
@@ -275,7 +289,7 @@ void DeclPolicyJustifier::collectStageCandidates(std::size_t wordCount, std::spa
     std::map<std::string_view, std::size_t> groupedOccurrences;
     for (int wordIndex = 0; wordIndex < static_cast<int>(wordCount); ++wordIndex) {
       const auto& records = state.recordsByWord.empty() ? noRecords : state.recordsByWord[wordIndex];
-      for (const auto* opportunity : candidatesFor(selection, recognition[wordIndex], records)) {
+      for (const auto* opportunity : candidatesFor(selection, recognition[wordIndex], &records)) {
         if (!passesRecordConstraints(selection, *opportunity, records)) continue;
         const auto* action = actionFor(opportunity->rule, catalog_.actions);
         if (action == nullptr) continue;
@@ -317,7 +331,7 @@ bool DeclPolicyJustifier::apply(std::size_t wordCount, std::span<const FixedSlot
   const auto& policy = catalog_.stretchPolicy(stretchPolicy_);
   for (const auto& step : policy.steps) {
     if (step.operation != LineStepOp::Stage) continue;
-    if (applyStage(wordCount, glyphs, step.phases, state, applyAction, recognizeAcceptedWord)) return true;
+    if (applyStage(wordCount, glyphs, step.phases, state, applyAction, recognizeAcceptedWord, policy.candidateWidth)) return true;
   }
   return false;
 }

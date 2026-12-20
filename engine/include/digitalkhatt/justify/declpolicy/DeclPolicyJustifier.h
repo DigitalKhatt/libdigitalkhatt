@@ -110,7 +110,8 @@ class DeclPolicyJustifier {
                   std::span<const PolicyPhase> phases,
                   DeclPolicyExecutionState& state,
                   const FixedSlotActionCallback& applyAction,
-                  const FixedSlotRecognitionCallback& recognizeAcceptedWord = {}) const;
+                  const FixedSlotRecognitionCallback& recognizeAcceptedWord = {},
+                  CandidateWidthMode widthMode = CandidateWidthMode::Advance) const;
 
   // Enumerates a stable snapshot of all candidates across all words without
   // executing an action or changing recognition/record state.

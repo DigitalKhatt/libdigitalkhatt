@@ -1,4 +1,5 @@
 #include "../../src/justify/declpolicy/JustificationLinePolicy.h"
+#include "../../src/justify/JustificationShaping.h"
 #include "../../src/justify/declpolicy/DeclPolicyAdapter.h"
 
 #include <algorithm>
@@ -138,6 +139,28 @@ int main() {
   ok &= expect(backend.glyphInput == 1350 && backend.glyphCalls == 1, "space caps must precede glyph actions");
   ok &= expect(result.simpleSpacing == 375 && result.ayaSpacing == 425, "remaining stretch is shared equally after different space caps");
 
+  {
+    Backend test;
+    auto contextual = stretch;
+    contextual.back() = compileLinePolicyStep({.operation = "fill_shaped_spaces"}, true);
+    const auto stretched = executeWith(contextual, {}, {1200, 1000, 100, 1, 1}, test);
+    ok &= expect(test.glyphCalls == 0 && stretched.minimumStretchSpacing == 100,
+                 "final shaping balances real space advances even when the caps suffice");
+    test.widths = {1000, 900};
+    const std::vector<LinePolicyStep> prefix{
+        compileLinePolicyStep({"fit_prefix", {}, {"sk01", "sk02"}}, false),
+        compileLinePolicyStep({.operation = "balance"}, false)};
+    const auto reduced = executeWith({}, prefix, {950, 1000, 100, 2, 0}, test);
+    ok &= expect(test.trials.size() == 2 && test.trials.back().size() == 2 &&
+                 reduced.globalFeatures == test.trials.back() && reduced.addedSpaceAfterShrink == 25,
+                 "fit_prefix retains a neutral prerequisite when the next feature shrinks");
+  }
+  ok &= expect(isShrinkFeature("sk01") && isShrinkFeature("sk20") && !isShrinkFeature("sk00") &&
+               !isShrinkFeature("sk21") && !isShrinkFeature("sk0a") && !isShrinkFeature("cv01"),
+               "the shared shrink availability check is limited to standard shrink tags");
+  const auto tokens = analyzeLineForJust(u"شيء ۝١ۙ شيء", true);
+  ok &= expect(tokens.ayaSpaceIndexes.size() == 2 && tokens.wordInfos.front().subwords.front().baseText == u"شيء",
+               "tokenized analysis retains verse spaces after a pause mark and ends a run after hamza");
   auto changedStretch = stretch;
   changedStretch[0].arguments = {100, 100};
   backend = {};
@@ -222,6 +245,13 @@ int main() {
   result = executeWith(stretch, axisShrink, {800, 1000, 100, 1, 1}, backend);
   ok &= expect(result.sclxAxis == 0 && result.xScale == 1, "a non-reducing axis trial preserves the original result");
 
+  const std::vector<LinePolicyStep> thresholdAxis{compileLinePolicyStep({"fit_sclx", {100, 0.99}, {}}, false)};
+  backend.axisWidth = 805;
+  result = executeWith(stretch, thresholdAxis, {800, 1000, 100, 1, 1}, backend);
+  ok &= expect(result.sclxAxis == 80 && result.xScale == 1, "small residuals can retain the original font size");
+  backend.axisWidth = 850;
+  result = executeWith(stretch, thresholdAxis, {800, 1000, 100, 1, 1}, backend);
+  ok &= expect(near(result.xScale, 800.0 / 850), "larger overflow still reduces font size");
   const std::vector<LinePolicyStep> scaleShrink{compileLinePolicyStep({"scale", {}, {}}, false)};
   backend = {};
   result = executeWith(stretch, scaleShrink, {800, 1000, 100, 0, 0}, backend);

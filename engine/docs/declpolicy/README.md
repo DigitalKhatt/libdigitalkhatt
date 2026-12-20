@@ -5,7 +5,49 @@ implemented in DigitalKhatt; HarfBuzz is used only to shape and measure trial
 results.  The existing `Experimental2` implementation remains available as a
 reference.
 
-The data flow is:
+### Selecting a font policy
+
+Choose **Declarative policy** in VisualMetaFont or pass `--justifier decl-policy`
+to `digitalkhatt_generate_mushaf`. Each font includes its own
+`justification-policy.fea`. The previous engines remain selectable for comparison.
+
+| Font | Stretch policy | Shrink policy | Style |
+| --- | --- | --- | --- |
+| New Madina V4 | `experimental` | `standard` | `xscale` |
+| New Madina V2 | `experimental` | `scale` | `xscale` |
+| Alshamiya | `experimental` | `scale` | `xscale` |
+| IndoPak, Tarteel | `tarteel` | `sclx` | `sclx` |
+| IndoPak, horizontal scaling | `tarteel` | `scale` | `xscale` |
+
+Use `--stretch-policy` and `--shrink-policy` to override a font's defaults.
+For example, use `--justifier decl-policy --style sclx --shrink-policy sclx`
+for the Tarteel axis treatment. The app measures with Skia. The native
+engine uses the same scheduling decisions with its own measured widths.
+
+### Source and glyph recognition
+
+Fixed-step policies can match original characters throughout a line.
+The two source modes allow character and subword position tests, character
+attachments and OpenType feature writes. A substitution can change the
+output glyphs without changing which source positions are selectable.
+`position interior` excludes both ends of the joining run and
+`position nonfirst` excludes its first base. The engine selects matches
+before testing position records, so a used connection cannot expose a
+different overlapping match.
+
+- `candidate_width source_context` measures the affected word with up to two
+  bases from each neighbor. Use `fill_shaped_spaces` after the stretch stage
+  to distribute the remaining width using the final contextual advances
+  and the natural space width as the minimum.
+- `candidate_width source_word` measures words independently. A verse token
+  starting with U+06DD has verse spaces on both sides even when a pause
+  sign follows the digits. Standalone hamza ends a joining run.
+  `traversal reverse_best` visits words from last to first and attempts
+  only the preferred match in each word on each pass. Tarteel gives a
+  200-unit space up to 100 extra units in text and 200 around a verse
+  before running two passes.
+
+Old Madina uses post-GSUB glyph recognition. Its data flow is as follows.
 
 1. Shape a word normally to obtain post-GSUB glyph ids, names, GDEF classes,
    forms, and source clusters.
@@ -737,6 +779,9 @@ index for tests and comparison tools. `ShrinkType` is not consulted by
   Each trial starts from the accepted feature set. Rejected steps are absent
   from both subsequent measurements and final shaping.
 - `all_features [...]` stages the complete list without measurement (`Test`).
+- `fit_prefix [...]` tries cumulative shrink features. A width-neutral
+  prerequisite stays in later trials. Only a prefix that reduces the
+  accepted width is retained for final shaping.
 - `balance` fills undershoot with spacing or scales remaining overshoot.
   After feature shrinking, spacing is added to the shaped space advances;
   it does not replace the shrink features' own space adjustments. The added
@@ -744,8 +789,10 @@ index for tests and comparison tools. `ShrinkType` is not consulted by
   rounded with a carried remainder across spaces. No Style leaves remaining
   overshoot unscaled; a fitting style can apply the residual scale.
 - `fit_sclx base` measures SCLX at `base * target / width` and retains the axis
-  only if it reduces width; horizontal scaling fits the residual. This
-  primitive still uses the existing SCLX result field, not a generic axis map.
+  only if it reduces width. Scaling fits the residual. The optional second
+  argument retains the requested axis for any positive measured width and
+  applies residual scaling only below that ratio. With `fit_sclx 100 0.99`,
+  a residual requiring at most 1% shrink preserves the font size.
 - `scale` directly sets horizontal scaling to `target / width`.
 
 The compiler rejects unknown operations, invalid numeric arguments, malformed

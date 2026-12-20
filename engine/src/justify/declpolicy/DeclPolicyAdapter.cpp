@@ -290,7 +290,7 @@ class FeatureStagingBackend final : public JustificationStagingBackend {
 
   FixedSlotActionResult commitTransaction(int wordIndex) override {
     materialize();
-    switch (tryApplyFeatures(wordIndex, lineTextInfo_, justInfo_, staged_, true, &stagedSubstitutions_, justInfo_.textLineWidth > justInfo_.desiredWidth)) {
+    switch (tryApplyFeatures(wordIndex, lineTextInfo_, justInfo_, staged_, !usesSourceSlots(candidateWidth_), &stagedSubstitutions_, justInfo_.textLineWidth > justInfo_.desiredWidth)) {
       case AppliedResult::NoChange:
         return FixedSlotActionResult::NoChange;
       case AppliedResult::Positive:
@@ -1096,7 +1096,7 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
   if (justInfo.catalog == nullptr) {
     throw std::runtime_error("declarative-policy justification requires table(justdfa)");
   }
-  if (justInfo.recognitionBuffer == nullptr) {
+  if (!usesSourceSlots(candidateWidth) && justInfo.recognitionBuffer == nullptr) {
     throw std::runtime_error(
         "declarative-policy justification requires a prepared glyph buffer");
   }
@@ -1126,7 +1126,21 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
   };
 
   std::vector<FixedSlotGlyphInput> glyphs;
-  if (justInfo.declPolicyState.currentGlyphs.empty()) {
+  const bool source = usesSourceSlots(candidateWidth);
+  if (source && justInfo.declPolicyState.currentGlyphs.empty()) {
+    // Analyze the original joining subwords once. GSUB can merge bases or
+    // split a single base into multiple glyphs without changing these slots.
+    glyphs.reserve(locations.size());
+    for (int i = 0; i < static_cast<int>(locations.size()); ++i) {
+      const auto& loc = locations[i];
+      if (loc.wordIndex < 0) continue;
+      glyphs.push_back({.facts = glyphFacts({.sourceCharacter = lineTextInfo.lineText[i],
+                                            .firstInSubword = loc.firstInSubword,
+                                            .lastInSubword = loc.lastInSubword}, *justInfo.catalog),
+                        .wordIndex = loc.wordIndex, .subwordIndex = loc.subwordIndex,
+                        .baseIndex = loc.baseIndex, .indexInLine = i});
+    }
+  } else if (justInfo.declPolicyState.currentGlyphs.empty()) {
     glyphs = prepareFixedSlotGlyphs(lineTextInfo, justInfo.font, justInfo.recognitionBuffer, *justInfo.layout, *justInfo.catalog, locations, 0, &justInfo.substitutions);
     updateAttachmentGlyphs(lineTextInfo, justInfo.font, justInfo.recognitionBuffer, *justInfo.layout, *justInfo.catalog, justInfo.attachmentGlyphs, 0, -1, &justInfo.substitutions);
     for (int wordIndex = 0; wordIndex < static_cast<int>(justInfo.acceptedWordBuffers.size()); ++wordIndex) {
@@ -1140,15 +1154,14 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
   return policyEngine.applyStage(
       lineTextInfo.wordInfos.size(), glyphs, phases, justInfo.declPolicyState,
       [&](const FixedSlotActionSite& site) {
-        FeatureStagingBackend backend(lineTextInfo, justInfo,
-                                      *justInfo.catalog);
+        FeatureStagingBackend backend(lineTextInfo, justInfo, *justInfo.catalog, source ? candidateWidth : CandidateWidthMode::FullShape);
         return evaluateJustificationAction(
             *justInfo.catalog,
             justInfo.catalog->actionDefinitions[site.definition],
             site.context, site.matchOffset, site.anchorSlot, site.wordIndex,
             backend);
       },
-      recognizeAcceptedWord);
+      recognizeAcceptedWord, candidateWidth);
 }
 
 }  // namespace digitalkhatt::justify::decl

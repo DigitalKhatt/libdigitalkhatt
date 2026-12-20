@@ -20,6 +20,8 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
   static constexpr Operation operations[] = {
       {"cap_spaces", LineStepOp::CapSpaces, 2, false, true, false},
       {"stage", LineStepOp::Stage, 0, false, true, true},
+      {"fill_shaped_spaces", LineStepOp::FillShapedSpaces, 0, false, true, false},
+      {"fit_prefix", LineStepOp::FitPrefix, 0, true, false, true},
       {"fill_spaces", LineStepOp::FillSpaces, 0, false, true, false},
       {"fit_features", LineStepOp::FitFeatures, 0, true, true, true},
       {"all_features", LineStepOp::AllFeatures, 0, true, false, true},
@@ -30,7 +32,9 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
   const auto operation = std::find_if(std::begin(operations), std::end(operations), [&](const auto& entry) { return entry.name == step.operation; });
   if (operation == std::end(operations)) throw std::invalid_argument("unknown linepolicy operation " + step.operation);
   if ((stretch && !operation->allowStretch) || (!stretch && !operation->allowShrink)) throw std::invalid_argument("linepolicy operation in wrong branch: " + step.operation);
-  if (step.arguments.size() != operation->arguments || operation->features != !step.features.empty()) throw std::invalid_argument("invalid linepolicy arguments for " + step.operation);
+  const bool axisThreshold = operation->code == LineStepOp::FitSclx && step.arguments.size() == 2;
+  if (axisThreshold && step.arguments[1] > 1) throw std::invalid_argument("fit_sclx residual threshold must be in (0,1]");
+  if ((!axisThreshold && step.arguments.size() != operation->arguments) || operation->features != !step.features.empty()) throw std::invalid_argument("invalid linepolicy arguments for " + step.operation);
   if ((operation->code == LineStepOp::Stage) != !step.stage.empty()) throw std::invalid_argument("invalid stage reference in " + step.operation);
   StageContinuation continuation;
   if (!step.continuation.empty()) {
@@ -108,6 +112,10 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         if (stretching ? metrics.targetWidth > metrics.currentWidth : metrics.currentWidth > metrics.targetWidth)
           metrics.currentWidth = backend.applyStage(step, result.globalFeatures, metrics.currentWidth, continuedStages.contains(step.stage));
         break;
+      case LineStepOp::FillShapedSpaces:
+        // The final shape knows the actual width of contextual pairs across spaces.
+        result.minimumStretchSpacing = metrics.spaceWidth;
+        break;
       case LineStepOp::FillSpaces:
         fill();
         break;
@@ -115,6 +123,7 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         for (const auto& tag : step.features) result.globalFeatures.push_back({tag, 1});
         result.isShrink = true;
         break;
+      case LineStepOp::FitPrefix:
       case LineStepOp::FitFeatures: {
         if (stretching) {
           // A stretch feature is a fixed, standard-OpenType step. Keep only
@@ -134,14 +143,16 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         }
         // Accept each reducing feature, including the first undershoot.
         // Stop shrinking at the target; final balance fills any created gap.
+        auto features = result.globalFeatures;
         for (const auto& tag : step.features) {
           if (metrics.currentWidth <= metrics.targetWidth) break;
-          auto features = result.globalFeatures;
+          // A width-neutral feature can enable a later substitution.
+          if (step.operation != LineStepOp::FitPrefix) features = result.globalFeatures;
           features.push_back({tag, 1});
           const double width = backend.measure(features, result.globalFeatures, metrics.currentWidth);
           if (!(width < metrics.currentWidth)) continue;
           metrics.currentWidth = width;
-          result.globalFeatures.push_back({tag, 1});
+          result.globalFeatures = features;
           shrinkFeaturesFinished = metrics.currentWidth <= metrics.targetWidth;
           if (shrinkFeaturesFinished) break;
         }
@@ -153,10 +164,13 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         const float ratio = metrics.targetWidth / metrics.currentWidth;
         const float value = ratio * step.arguments[0];
         const double width = backend.measureSclx(value);
-        if (width < metrics.currentWidth && width > 0) {
+        const bool threshold = step.arguments.size() == 2;
+        if (width > 0 && (threshold || width < metrics.currentWidth)) {
           result.sclxAxis = value;
           metrics.currentWidth = width;
           scale();
+          // The optional threshold tolerates small residuals after axis rounding.
+          if (threshold && result.xScale >= step.arguments[1]) result.xScale = 1;
         }
         break;
       }

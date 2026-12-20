@@ -53,6 +53,12 @@ std::string shrinkFeatureName(int index) {
   return stream.str();
 }
 
+bool isShrinkFeature(std::string_view tag) {
+  if (tag.size() != 4 || !tag.starts_with("sk") || tag[2] < '0' || tag[2] > '9' || tag[3] < '0' || tag[3] > '9') return false;
+  const int index = 10 * (tag[2] - '0') + (tag[3] - '0');
+  return index >= 1 && index <= kShrinkFeatureCount;
+}
+
 bool hasShrinkFeatures(hb_face_t* face) {
   // Fonts at different scales share the face. Reloading the features creates
   // a new face, so its answer cannot be inherited from the previous layout.
@@ -66,9 +72,10 @@ bool hasShrinkFeatures(hb_face_t* face) {
     if (!count) continue;
     vector<hb_tag_t> tags(count);
     hb_ot_layout_table_get_feature_tags(face, table, 0, &count, tags.data());
-    for (int i = 1; i <= kShrinkFeatureCount; ++i) {
-      const auto tag = hb_tag_from_string(shrinkFeatureName(i).c_str(), 4);
-      if (std::find(tags.begin(), tags.end(), tag) != tags.end()) {
+    for (const auto tag : tags) {
+      char name[4];
+      hb_tag_to_string(tag, name);
+      if (isShrinkFeature({name, sizeof(name)})) {
         hb_face_set_user_data(face, &key, &present, nullptr, false);
         return true;
       }
@@ -78,7 +85,7 @@ bool hasShrinkFeatures(hb_face_t* face) {
   return false;
 }
 
-LineTextInfo analyzeLineForJust(TextString lineText) {
+LineTextInfo analyzeLineForJust(TextString lineText, bool wordTokens) {
   if (bases.size() == 0) {
     initBases();
   }
@@ -98,8 +105,10 @@ LineTextInfo analyzeLineForJust(TextString lineText) {
   for (int i = 0; i < static_cast<int>(lineText.size()); i++) {
     char16_t qchar = lineText.at(i);
     if (qchar == ' ') {
-      if ((i > 0 && lineText.at(i - 1) >= 0x0660 && lineText.at(i - 1) <= 0x0669) ||
-          (i + 1 < static_cast<int>(lineText.size()) && lineText.at(i + 1) == 0x06DD)) {
+      // A verse token can end with a pause sign after its digits.
+      const bool afterVerse = wordTokens ? currentWord->startIndex < i && lineText[currentWord->startIndex] == 0x06DD
+                                         : i > 0 && lineText.at(i - 1) >= 0x0660 && lineText.at(i - 1) <= 0x0669;
+      if (afterVerse || (i + 1 < static_cast<int>(lineText.size()) && lineText.at(i + 1) == 0x06DD)) {
         lineTextInfo.ayaSpaceIndexes.push_back(i);
         lineTextInfo.spaces.insert({i, SpaceType::Aya});
       } else {
@@ -115,13 +124,15 @@ LineTextInfo analyzeLineForJust(TextString lineText) {
       if (bases.find(qchar) != bases.end()) {
         currentWord->baseText += qchar;
         currentWord->baseIndexes.push_back(i - currentWord->startIndex);
-        if (qchar == U'ء') {
+        // In tokenized text hamza terminates the run. In continuous text
+        // the historical analyzer starts a new run at hamza instead.
+        if (!wordTokens && qchar == U'ء') {
           currentWord->subwords.push_back({.baseIndexes = {}, .baseText = u""});
         }
         auto& subWord = currentWord->subwords.back();
         subWord.baseText += qchar;
         subWord.baseIndexes.push_back(i - currentWord->startIndex);
-        if (i < static_cast<int>(lineText.size()) - 1 && qchar != U'ء' && contains(rightNoJoinLetters, qchar)) {
+        if (i < static_cast<int>(lineText.size()) - 1 && (wordTokens || qchar != U'ء') && contains(rightNoJoinLetters, qchar)) {
           currentWord->subwords.push_back({.baseIndexes = {}, .baseText = u""});
         }
       }
@@ -520,6 +531,28 @@ static double stretchWidth(TextView line, const StretchWindow& window, hb_font_t
   ShapingBuffer buffer(hb_buffer_create());
   shapeRange(buffer.get(), font, line, window.startIndex, window.endIndex - window.startIndex, features);
   return getBufferWidth(buffer.get());
+}
+
+std::vector<StretchWindow> stretchWindows(const std::vector<WordInfo>& words) {
+  // The adjacent glyph can itself be a contextual alternate, e.g. feh before yeh.
+  constexpr std::size_t neighborBases = 2;
+  std::vector<StretchWindow> windows;
+  windows.reserve(words.size());
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    int start = words[i].startIndex;
+    int end = words[i].endIndex + 1;
+    if (i > 0) {
+      const auto& previous = words[i - 1];
+      const auto count = previous.baseIndexes.size();
+      start = previous.startIndex + (count > neighborBases ? previous.baseIndexes[count - neighborBases] : 0);
+    }
+    if (i + 1 < words.size()) {
+      const auto& next = words[i + 1];
+      end = next.baseIndexes.size() > neighborBases ? next.startIndex + next.baseIndexes[neighborBases] : next.endIndex + 1;
+    }
+    windows.push_back({start, end, {}});
+  }
+  return windows;
 }
 
 AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo, const map<int, vector<TextFontFeatures>>& newFeatures,

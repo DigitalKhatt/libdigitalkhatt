@@ -224,6 +224,7 @@ struct SelectionPolicy {
   std::string name;
   std::vector<RuleSelection> rules;
   bool lastSubwordFirst = true;
+  bool reverseBest = false;  // Last word first, one preferred site per word.
   std::string record;
   std::vector<std::string> forbidRecorded;
   std::vector<std::string> differentSubword;
@@ -260,7 +261,9 @@ enum class LineStepOp : std::uint8_t { CapSpaces,
                                        AllFeatures,
                                        FitSclx,
                                        Balance,
-                                       Scale };
+                                       Scale,
+                                       FillShapedSpaces,
+                                       FitPrefix };
 struct StageContinuation {
   enum class Mode : std::uint8_t { None, By, To, Maximum };
   Mode mode = Mode::None;
@@ -288,7 +291,14 @@ struct LineJustificationPolicy {
 enum class CandidateWidthMode : std::uint8_t {
   Advance,
   FullShape,
+  // Fixed-step feature actions on immutable source slots.
+  SourceWord,
+  SourceContext,
 };
+
+constexpr bool usesSourceSlots(CandidateWidthMode mode) {
+  return mode == CandidateWidthMode::SourceWord || mode == CandidateWidthMode::SourceContext;
+}
 
 LineJustificationPolicy compileLineJustificationPolicy(const DfaLinePolicySource& source);
 LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch);

@@ -848,28 +848,6 @@ static void stretchLine(const LineTextInfo& lineTextInfo, JustInfo& justInfo, Ju
   }
 }
 
-static std::vector<runtime::StretchWindow> stretchWindows(const std::vector<WordInfo>& words) {
-  // The adjacent glyph can itself be a contextual alternate, e.g. feh before yeh.
-  constexpr std::size_t neighborBases = 2;
-  std::vector<runtime::StretchWindow> windows;
-  windows.reserve(words.size());
-  for (std::size_t i = 0; i < words.size(); ++i) {
-    int start = words[i].startIndex;
-    int end = words[i].endIndex + 1;
-    if (i > 0) {
-      const auto& previous = words[i - 1];
-      const auto count = previous.baseIndexes.size();
-      start = previous.startIndex + (count > neighborBases ? previous.baseIndexes[count - neighborBases] : 0);
-    }
-    if (i + 1 < words.size()) {
-      const auto& next = words[i + 1];
-      end = next.baseIndexes.size() > neighborBases ? next.startIndex + next.baseIndexes[neighborBases] : next.endIndex + 1;
-    }
-    windows.push_back({start, end, {}});
-  }
-  return windows;
-}
-
 static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio,
                                     double currentLineWidth, int spaceWidth,
                                     JustOption justOption,
@@ -899,7 +877,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
                         .layout = &layout,
                         .catalog = layout.justificationCatalog()};
       justInfo.layoutResult.resize(lineTextInfo.wordInfos.size());
-      justInfo.stretchWindows = stretchWindows(lineTextInfo.wordInfos);
+      justInfo.stretchWindows = runtime::stretchWindows(lineTextInfo.wordInfos);
       stretchLine(lineTextInfo, justInfo, justOption.justType);
       result.fontFeatures = std::move(justInfo.fontFeatures);
     }

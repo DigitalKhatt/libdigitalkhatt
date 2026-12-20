@@ -202,6 +202,8 @@ bool positionMatches(std::string_view position, bool firstInSubword,
   if (position.empty()) return true;  // the fact does not constrain position
   if (position == "first") return firstInSubword;
   if (position == "last") return lastInSubword;
+  if (position == "interior") return !firstInSubword && !lastInSubword;
+  if (position == "nonfirst") return !firstInSubword;
   throw std::invalid_argument("unknown justification glyph position " +
                               std::string(position));
 }
@@ -323,6 +325,8 @@ PolicyPhase::Allocator phaseAllocator(std::string_view name) {
 CandidateWidthMode candidateWidthMode(std::string_view name) {
   if (name.empty() || name == "advance") return CandidateWidthMode::Advance;
   if (name == "full_shape") return CandidateWidthMode::FullShape;
+  if (name == "source_word") return CandidateWidthMode::SourceWord;
+  if (name == "source_context") return CandidateWidthMode::SourceContext;
   throw std::invalid_argument("unknown candidate width measurement " +
                               std::string(name));
 }
@@ -935,7 +939,8 @@ CompiledJustificationCatalog compileJustificationCatalog(
     }
     SelectionPolicy compiled;
     compiled.name = selection.name;
-    compiled.lastSubwordFirst = selection.traversal == "last_first";
+    compiled.reverseBest = selection.traversal == "reverse_best";
+    compiled.lastSubwordFirst = compiled.reverseBest || selection.traversal == "last_first";
     if (!compiled.lastSubwordFirst && selection.traversal != "first_first") {
       throw std::invalid_argument("unknown subword traversal " +
                                   selection.traversal);
@@ -1054,12 +1059,33 @@ CompiledJustificationCatalog compileJustificationCatalog(
     std::vector<LinePolicyStep> compiled;
     const std::string direction = stretch ? "stretch" : "shrink";
     if (policy.steps.empty()) throw std::invalid_argument("empty " + direction + " policy " + policy.name);
+    const auto widthMode = candidateWidthMode(policy.candidateWidth.value_or("advance"));
+    const bool sourceSlots = usesSourceSlots(widthMode);
+    if (sourceSlots) {
+      // No post-substitution glyph information is available in this mode.
+      const auto needsGlyph = [](const auto& fact) { return !fact.form.empty() || fact.glyphSetRef >= 0 || !fact.glyphNames.empty(); };
+      const auto byGlyph = [](const auto& attachment) { return attachment.matchesFindGlyphs() || attachment.matchesSkipGlyphs(); };
+      const auto usesLookup = [](const auto& self, const auto& effects) -> bool {
+        for (const auto& effect : effects)
+          if (effect.kind == JustEffectKind::Lookup || self(self, effect.nested)) return true;
+        return false;
+      };
+      if (!stretch || std::ranges::any_of(result.facts, needsGlyph) || std::ranges::any_of(result.attachments, byGlyph) ||
+          std::ranges::any_of(result.attributeAxes, [](auto axis) { return axis != NoGlyphAxis; }) ||
+          std::ranges::any_of(result.actionDefinitions, [&](const auto& action) { return usesLookup(usesLookup, action.effects); }))
+        throw std::invalid_argument("source width measurement requires character facts, character attachments and feature-only stretch actions");
+    }
     for (const auto& sourceStep : policy.steps) {
       auto step = compileLinePolicyStep(sourceStep, stretch);
+      if (sourceSlots && step.operation == LineStepOp::FitFeatures)
+        throw std::invalid_argument("source width measurement does not support global stretch features");
       if (step.operation == LineStepOp::Stage) {
         const auto found = stages.find(step.stage);
         if (found == stages.end()) throw std::invalid_argument(direction + " policy " + policy.name + " references undefined stage " + step.stage);
         step.phases = found->second;
+        for (const auto& phase : step.phases)
+          if (phase.allocator != PolicyPhase::Allocator::FixedSteps && (sourceSlots || result.selections.at(phase.selection).reverseBest))
+            throw std::invalid_argument("source width measurement and reverse_best require fixed_steps");
         if (step.continuation.mode != StageContinuation::Mode::None && std::any_of(step.phases.begin(), step.phases.end(), [](const auto& phase) { return phase.allocator != PolicyPhase::Allocator::CandidatePool; }))
           throw std::invalid_argument("stage continuation requires candidate_pool allocation");
         if (!stretch && std::any_of(step.phases.begin(), step.phases.end(), [](const auto& phase) {

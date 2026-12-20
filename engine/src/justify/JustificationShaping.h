@@ -27,12 +27,15 @@ inline bool contains(std::u16string_view text, char16_t character) {
 // "sk01" .. "sk20": the shrink features, applied whole-line in order.
 inline constexpr int kShrinkFeatureCount = 20;
 std::string shrinkFeatureName(int index);
+bool isShrinkFeature(std::string_view tag);
 bool hasShrinkFeatures(hb_face_t* face);
+std::vector<StretchWindow> stretchWindows(const std::vector<WordInfo>& words);
 
 // Splits the line into words at spaces and words into joining subwords,
 // recording where the bases are.  Every policy addresses glyphs through the
-// indexes this produces.
-LineTextInfo analyzeLineForJust(TextString lineText);
+// indexes this produces. Word tokens classify a verse by its first character
+// and end a joining run after a standalone hamza, as in tokenized text.
+LineTextInfo analyzeLineForJust(TextString lineText, bool wordTokens = false);
 
 struct GlyphParameterAssignment {
   unsigned cluster;

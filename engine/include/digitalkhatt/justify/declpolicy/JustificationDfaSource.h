@@ -335,7 +335,8 @@ struct DfaLineRecipeSource {
   // Parameter grid subdivisions per unit. Omission uses the compiled default;
   // zero is produced only by the declarative `quantize off;` setting.
   std::optional<unsigned> parameterQuantization;
-  // Candidate endpoint measurement: "advance" (default) or "full_shape".
+  // Pool endpoints use advance/full_shape. Fixed steps can select immutable
+  // source slots with source_context or source_word measurements.
   std::optional<std::string> candidateWidth;
   std::vector<DfaLineStepSource> steps;
   bool operator==(const DfaLineRecipeSource&) const = default;

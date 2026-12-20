@@ -1559,7 +1559,6 @@ justdfa_line_recipe_body
 		$$ = std::move($body);
 		if ($property != "candidate_width") { error(yyla.location, "Unknown line policy property '" + $property + "'"); YYERROR; }
 		if ($$.candidateWidth) { error(yyla.location, "line policy has more than one candidate_width setting"); YYERROR; }
-		if ($value != "advance" && $value != "full_shape") { error(yyla.location, "candidate_width expects advance or full_shape"); YYERROR; }
 		$$.candidateWidth = std::move($value);
 	  }
 	;

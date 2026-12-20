@@ -600,6 +600,45 @@ int main() {
                           .subwordIndex = 0,
                           .baseIndex = 0,
                           .indexInLine = 0}};
+  {
+    auto fixed = source;
+    fixed.stretchPolicies.front().candidateWidth = "source_word";
+    bool rejected = false;
+    try { (void)compileJustificationCatalog(fixed); } catch (const std::invalid_argument&) { rejected = true; }
+    ok &= expect(rejected, "source slots cannot use glyph form tests");
+    fixed.facts.front().form.clear();
+    fixed.facts.front().position = "interior";
+    fixed.selections.front().traversal = "reverse_best";
+    const auto words = compileJustificationCatalog(fixed);
+    ok &= expect(glyphFacts({.sourceCharacter = u'ب'}, words) == 1 &&
+                 glyphFacts({.sourceCharacter = u'ب', .lastInSubword = true}, words) == 0,
+                 "interior facts exclude the ends of a joining run");
+    const std::array slots{
+        FixedSlotGlyphInput{.facts = 1, .wordIndex = 0, .subwordIndex = 0, .baseIndex = 1, .indexInLine = 1},
+        FixedSlotGlyphInput{.facts = 1, .wordIndex = 1, .subwordIndex = 0, .baseIndex = 1, .indexInLine = 4},
+        FixedSlotGlyphInput{.facts = 1, .wordIndex = 1, .subwordIndex = 1, .baseIndex = 1, .indexInLine = 7}};
+    std::vector<int> order;
+    DeclPolicyJustifier(words).apply(2, slots, [&](const auto& site) {
+      order.push_back(site.matchSlots.front().indexInLine);
+      return FixedSlotActionResult::Forbidden;
+    });
+    ok &= expect(order == std::vector<int>{7, 1}, "reverse_best includes the first word and never retries a blocked word");
+
+    fixed.stretchPolicies.front().candidateWidth = "source_context";
+    fixed.selections.front().traversal = "last_first";
+    fixed.selections.front().differentPosition = {"ArbitraryRecordName"};
+    fixed.stages.front().phases.front().levels = 2;
+    const auto context = compileJustificationCatalog(fixed);
+    auto pair = slots;
+    pair[2].subwordIndex = 0;
+    pair[2].baseIndex = 2;
+    order.clear();
+    DeclPolicyJustifier(context).apply(2, pair, [&](const auto& site) {
+      order.push_back(site.matchSlots.front().indexInLine);
+      return FixedSlotActionResult::Positive;
+    });
+    ok &= expect(order == std::vector<int>{1, 7}, "a recorded site does not expose an earlier overlapping source match");
+  }
   bool actionApplied = false;
   const DeclPolicyJustifier justifier(compiled);
   const auto overflow = justifier.apply(

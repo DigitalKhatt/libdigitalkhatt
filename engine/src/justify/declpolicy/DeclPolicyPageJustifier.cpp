@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -28,7 +29,6 @@ using runtime::getWidth;
 using runtime::JustInfo;
 using runtime::JustResultByLine;
 using runtime::kFontSize;
-using runtime::LayoutResult;
 using runtime::LineTextInfo;
 using runtime::shapeForMeasurement;
 using runtime::shapeLine;
@@ -42,9 +42,22 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
  public:
   ShapingLineBackend(const LineTextInfo& text, JustInfo& info, FeatureJustificationLayout& layout, unsigned parameterQuantization, CandidateWidthMode candidateWidth) : text_(text), info_(info), layout_(layout), parameterQuantization_(parameterQuantization), candidateWidth_(candidateWidth), measuredWidths_{{{}, info.textLineWidth}} {}
   double measure(const vector<runtime::TextFontFeatures>& candidateFeatures, const vector<runtime::TextFontFeatures>& currentFeatures, double currentWidth) override {
+    // A font may ship a standard shrink recipe before enabling its lookups.
+    // Skip only the known sk01..sk20 tags, preserving the step's spacing policy.
+    if (currentFeatures.empty() && !candidateFeatures.empty() &&
+        std::ranges::all_of(candidateFeatures, [](const auto& feature) { return runtime::isShrinkFeature(feature.name); }) &&
+        !runtime::hasShrinkFeatures(hb_font_get_face(info_.font))) return currentWidth;
     return currentWidth + measureCached(candidateFeatures) - measureCached(currentFeatures);
   }
   double applyStage(const LinePolicyStep& step, const vector<runtime::TextFontFeatures>& globalFeatures, double currentWidth, bool retainOpportunities) override {
+    if (usesSourceSlots(candidateWidth_) && info_.layoutResult.empty()) {
+      info_.layoutResult.resize(text_.wordInfos.size());
+      if (candidateWidth_ == CandidateWidthMode::SourceContext)
+        info_.stretchWindows = runtime::stretchWindows(text_.wordInfos);
+      else
+        for (std::size_t i = 0; i < text_.wordInfos.size(); ++i)
+          info_.layoutResult[i].parWidth = getWidth(text_.wordInfos[i].text, info_.font, {});
+    }
     measuredWidths_.clear();
     synchronizeGlobalFeatures(globalFeatures);
     info_.textLineWidth = currentWidth;
@@ -119,31 +132,30 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
   vector<std::pair<vector<runtime::TextFontFeatures>, double>> measuredWidths_;
 };
 
-JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio, int spaceWidth, JustOption justOption, FeatureJustificationLayout& layout, int lineIndex) {
+JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio, int spaceWidth, const CompiledLineRecipe& stretchPolicy,
+                             const CompiledLineRecipe& shrinkPolicy, FeatureJustificationLayout& layout,
+                             int lineIndex, std::optional<double> measuredWidth) {
   const auto* catalog = layout.justificationCatalog();
-  if (!catalog || !catalog->linePolicy) throw std::runtime_error("declarative-policy line justification requires linepolicy in table(justdfa)");
-  const int stretchPolicyIndex = justOption.justStretchPolicy >= 0 ? justOption.justStretchPolicy : catalog->linePolicy->stretchPolicyIndex;
-  const int shrinkPolicyIndex = justOption.justShrinkPolicy >= 0 ? justOption.justShrinkPolicy : catalog->linePolicy->shrinkPolicyIndex;
-  const auto& stretchPolicy = catalog->stretchPolicy(stretchPolicyIndex);
-  const auto& shrinkPolicy = catalog->shrinkPolicy(shrinkPolicyIndex);
   const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-  vector<LayoutResult> layoutResult;
-  for (const auto& word : lineTextInfo.wordInfos) layoutResult.push_back({getWidth(word.text, font, {}), {}});
-
-  // Recognition shares the initial measurement buffer and does not need GPOS
-  // mark offsets. Keep ownership here even if executing a policy throws.
-  std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)> recognitionBuffer(shapeForMeasurement(lineTextInfo.lineText, font, {}), hb_buffer_destroy);
-  const double currentLineWidth = getBufferWidth(recognitionBuffer.get());
+  // Source selections need no glyph recognition buffer. Reuse the page
+  // measurement, including on lines that fit by changing spaces alone.
+  const bool source = usesSourceSlots(stretchPolicy.candidateWidth) && measuredWidth &&
+                      (*measuredWidth < desiredWidth || std::ranges::none_of(shrinkPolicy.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; }));
+  runtime::ShapingBuffer recognitionBuffer;
+  if (!source)
+    recognitionBuffer.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}));
+  const double currentLineWidth = recognitionBuffer ? getBufferWidth(recognitionBuffer.get()) : *measuredWidth;
   JustInfo justInfo{.fontFeatures = {},
                     .desiredWidth = desiredWidth,
                     .textLineWidth = currentLineWidth,
                     .initialLineWidth = currentLineWidth,
-                    .layoutResult = std::move(layoutResult),
                     .font = font,
                     .layout = &layout,
                     .catalog = catalog,
                     .lineIndex = lineIndex,
                     .recognitionBuffer = recognitionBuffer.get()};
+  if (!source)
+    for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}), {}});
   const auto parameterQuantization = currentLineWidth < desiredWidth ? stretchPolicy.parameterQuantization : shrinkPolicy.parameterQuantization;
   const auto candidateWidth = currentLineWidth < desiredWidth ? stretchPolicy.candidateWidth : shrinkPolicy.candidateWidth;
   ShapingLineBackend backend(lineTextInfo, justInfo, layout, parameterQuantization, candidateWidth);
@@ -161,6 +173,9 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
   const auto* catalog = layout_.justificationCatalog();
   if (!catalog || !catalog->pagePolicy) throw std::runtime_error("declarative-policy page justification requires pagepolicy in table(justdfa)");
   const auto& policy = *catalog->pagePolicy;
+  if (!catalog->linePolicy) throw std::runtime_error("declarative-policy justification requires linepolicy");
+  const auto& stretch = catalog->stretchPolicy(justOption.justStretchPolicy >= 0 ? justOption.justStretchPolicy : catalog->linePolicy->stretchPolicyIndex);
+  const auto& shrink = catalog->shrinkPolicy(justOption.justShrinkPolicy >= 0 ? justOption.justShrinkPolicy : catalog->linePolicy->shrinkPolicyIndex);
   const auto& render = decl::pageRenderRule(policy, justOption.justStyle);
 
   // The policy chooses which lines contribute. Measuring and font ownership
@@ -168,11 +183,12 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
   const int spaceWidth = getWidth(u" ", justifyFont.get(), {});
   const bool adaptive = justOption.justStyle == JustStyle::AdaptiveMargins;
   vector<LineTextInfo> linesTextInfo;
+  vector<std::optional<double>> measuredWidths(lines.size());
   vector<double> ratios;
   vector<double> naturalWidths;
   linesTextInfo.reserve(lines.size());
   for (const auto& line : lines) {
-    linesTextInfo.push_back(analyzeLineForJust(line.text));
+    linesTextInfo.push_back(analyzeLineForJust(line.text, stretch.candidateWidth == CandidateWidthMode::SourceWord));
     if (!decl::pageMeasuresLine(policy, line)) continue;
     // Do not let decorative headings or intentionally short lines determine
     // the physical page frame. Legacy sizing statistics stay unchanged.
@@ -180,6 +196,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     const double fontSizeLineWidthRatio = static_cast<double>(FONTSIZE) * emScale / line.width;
     const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
     const double width = getWidth(line.text, justifyFont.get(), {});
+    measuredWidths[linesTextInfo.size() - 1] = width;
     if (width > 0) {
       ratios.push_back(desiredWidth / width);
       if (adaptive) naturalWidths.push_back(width * emScale);
@@ -208,7 +225,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     JustResultByLine result;
     if (treatment.justify) {
       const double ratio = targetWidth != 0 ? static_cast<double>(FONTSIZE) * emScale / targetWidth : 1;
-      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, justOption, layout_, static_cast<int>(index));
+      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_, static_cast<int>(index), measuredWidths[index]);
     } else {
       result.simpleSpacing = result.ayaSpacing = spaceWidth;
       result.xScale = 1;
