@@ -25,16 +25,12 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
       {"fill_spaces", LineStepOp::FillSpaces, 0, false, true, false},
       {"fit_features", LineStepOp::FitFeatures, 0, true, true, true},
       {"all_features", LineStepOp::AllFeatures, 0, true, false, true},
-      {"fit_sclx", LineStepOp::FitSclx, 1, false, false, true},
       {"balance", LineStepOp::Balance, 0, false, false, true},
-      {"scale", LineStepOp::Scale, 0, false, false, true},
   };
   const auto operation = std::find_if(std::begin(operations), std::end(operations), [&](const auto& entry) { return entry.name == step.operation; });
   if (operation == std::end(operations)) throw std::invalid_argument("unknown linepolicy operation " + step.operation);
   if ((stretch && !operation->allowStretch) || (!stretch && !operation->allowShrink)) throw std::invalid_argument("linepolicy operation in wrong branch: " + step.operation);
-  const bool axisThreshold = operation->code == LineStepOp::FitSclx && step.arguments.size() == 2;
-  if (axisThreshold && step.arguments[1] > 1) throw std::invalid_argument("fit_sclx residual threshold must be in (0,1]");
-  if ((!axisThreshold && step.arguments.size() != operation->arguments) || operation->features != !step.features.empty()) throw std::invalid_argument("invalid linepolicy arguments for " + step.operation);
+  if (step.arguments.size() != operation->arguments || operation->features != !step.features.empty()) throw std::invalid_argument("invalid linepolicy arguments for " + step.operation);
   if ((operation->code == LineStepOp::Stage) != !step.stage.empty()) throw std::invalid_argument("invalid stage reference in " + step.operation);
   StageContinuation continuation;
   if (!step.continuation.empty()) {
@@ -49,7 +45,7 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
   if (!std::isfinite(step.continuationLimit) || step.continuationLimit < 0 || (continuation.mode == StageContinuation::Mode::By && step.continuationLimit == 0) || ((continuation.mode == StageContinuation::Mode::None || continuation.mode == StageContinuation::Mode::Maximum) && step.continuationLimit != 0)) throw std::invalid_argument("invalid stage continuation limit");
   if (step.continuationPercentage && ((continuation.mode != StageContinuation::Mode::By && continuation.mode != StageContinuation::Mode::To) || step.continuationLimit > 100)) throw std::invalid_argument("stage continuation percentages require by or to and a limit from 0 to 100");
   for (double value : step.arguments) {
-    if (!std::isfinite(value) || value < 0 || (operation->code == LineStepOp::FitSclx && value == 0)) throw std::invalid_argument("invalid linepolicy numeric argument for " + step.operation);
+    if (!std::isfinite(value) || value < 0) throw std::invalid_argument("invalid linepolicy numeric argument for " + step.operation);
   }
   std::set<std::string> tags;
   for (const auto& tag : step.features) {
@@ -60,8 +56,9 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
 }
 
 LineJustificationPolicy compileLineJustificationPolicy(const DfaLinePolicySource& source) {
-  if (source.stretchPolicy.empty() || source.shrinkPolicy.empty()) throw std::invalid_argument("linepolicy requires named stretch and shrink policies");
-  return {.stretchPolicy = source.stretchPolicy, .shrinkPolicy = source.shrinkPolicy};
+  if (source.stretchPolicy.empty()) throw std::invalid_argument("linepolicy requires a named stretch policy");
+  return {.stretchPolicy = source.stretchPolicy,
+          .shrinkPolicy = source.shrinkPolicy.empty() ? "none" : source.shrinkPolicy};
 }
 
 namespace decl {
@@ -159,30 +156,12 @@ runtime::JustResultByLine executeLineJustificationPolicy(std::span<const LinePol
         result.isShrink = true;
         break;
       }
-      case LineStepOp::FitSclx: {
-        if (metrics.currentWidth == 0) break;
-        const float ratio = metrics.targetWidth / metrics.currentWidth;
-        const float value = ratio * step.arguments[0];
-        const double width = backend.measureSclx(value);
-        const bool threshold = step.arguments.size() == 2;
-        if (width > 0 && (threshold || width < metrics.currentWidth)) {
-          result.sclxAxis = value;
-          metrics.currentWidth = width;
-          scale();
-          // The optional threshold tolerates small residuals after axis rounding.
-          if (threshold && result.xScale >= step.arguments[1]) result.xScale = 1;
-        }
-        break;
-      }
       case LineStepOp::Balance:
         result.xScale = 1;
         if (metrics.currentWidth < metrics.targetWidth)
           fill();
         else
           scale();
-        break;
-      case LineStepOp::Scale:
-        scale();
         break;
     }
   }

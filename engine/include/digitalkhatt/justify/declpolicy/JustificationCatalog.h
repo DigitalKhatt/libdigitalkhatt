@@ -259,9 +259,7 @@ enum class LineStepOp : std::uint8_t { CapSpaces,
                                        FillSpaces,
                                        FitFeatures,
                                        AllFeatures,
-                                       FitSclx,
                                        Balance,
-                                       Scale,
                                        FillShapedSpaces,
                                        FitPrefix };
 struct StageContinuation {
@@ -307,8 +305,7 @@ enum class PageSizingOp : std::uint8_t { Fixed,
                                          MinFit,
                                          BoundedFit };
 enum class PageOutputOp : std::uint8_t { Normal,
-                                         XScale,
-                                         AxisFont };
+                                         XScale };
 
 struct PageSizingRule {
   std::optional<JustStyle> style;

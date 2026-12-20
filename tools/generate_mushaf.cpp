@@ -215,7 +215,7 @@ void usage() {
       ", madina, indopak, experimental, experimental2"
 #endif
       "\n"
-      "  --style NAME               none, same-size-by-page, xscale, font-size, font-size-xscale, adaptive-margins, sclx\n"
+      "  --style NAME               none, same-size-by-page, xscale, font-size, font-size-xscale, adaptive-margins\n"
       "  --shrink NAME              none, standard, test\n"
       "  --stretch-policy NAME      Declarative stretch policy override\n"
       "  --shrink-policy NAME       Declarative shrink policy override\n"
@@ -293,6 +293,7 @@ int main(int argc,char** argv) {
     for (int i=1;i<argc;++i) if (std::string_view(argv[i])=="--config") {
       if (++i>=argc) throw std::runtime_error("Missing --config value"); readSettings(options,argv[i],legacyPadding);
     }
+    migrateSavedFitting(options);
     const auto pageGeometry = [&]() -> digitalkhatt::PageLayout& {
       if (!options.pageLayout) {
         options.pageLayout.emplace();
@@ -422,6 +423,8 @@ int main(int argc,char** argv) {
                 << options.shrinkPolicy << "). To replay the original engine, build with "
                 << "-DDIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON\n";
     const auto engine=parseJustifier(options.justifier);
+    if (engine == JustType::DeclPolicy && options.style == "sclx")
+      throw std::runtime_error("Declarative SCLX fitting was removed. Use --style xscale --shrink-policy none.");
     finalizeSolverSettings(options);
     if (options.pageLayout) {
       if (bottomMarginControlsHeight) options.pageLayout->setBottomMargin(options.pageLayout->bottomMargin);
@@ -503,7 +506,12 @@ int main(int argc,char** argv) {
     if ((!options.stretchPolicy.empty() || !options.shrinkPolicy.empty()) && !layout.compiledJustificationCatalog)
       throw std::runtime_error("The font has no compiled justification catalog");
     if (!options.stretchPolicy.empty()) just.justStretchPolicy=policy(layout.compiledJustificationCatalog->stretchPolicies,options.stretchPolicy);
-    if (!options.shrinkPolicy.empty()) just.justShrinkPolicy=policy(layout.compiledJustificationCatalog->shrinkPolicies,options.shrinkPolicy);
+    if (!options.shrinkPolicy.empty()) {
+      const auto& recipes = layout.compiledJustificationCatalog->shrinkPolicies;
+      // Older profiles called balance-only shrinking "standard".
+      just.justShrinkPolicy = recipes.size()==1 && options.shrinkPolicy=="standard"
+          ? 0 : policy(recipes, options.shrinkPolicy);
+    }
     OtLayout::EMSCALE=options.emScale;
     const double scale=(1<<OtLayout::SCALEBY)*options.emScale;
     const int width=options.textWidth<<OtLayout::SCALEBY;

@@ -10,8 +10,6 @@
 
 #include <hb.h>
 
-#include "hb-font.hh"
-
 #include <digitalkhatt/core/tajweed/tajweed_service.h>
 
 #include "../FeatureJustifierInternal.h"
@@ -63,13 +61,6 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
     info_.textLineWidth = currentWidth;
     decl::applyDeclPolicyStage(text_, info_, step.phases, parameterQuantization_, candidateWidth_, retainOpportunities ? step.stage : std::string_view{}, step.continuation);
     return info_.textLineWidth;
-  }
-  double measureSclx(float value) override {
-    auto* font = layout_.createFont(info_.font->x_scale / 1000, false);
-    hb_font_set_variation(font, HB_TAG('S', 'C', 'L', 'X'), value);
-    const double width = getWidth(text_.lineText, font, {});
-    hb_font_destroy(font);
-    return width;
   }
 
  private:
@@ -233,14 +224,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     for (const auto& tag : treatment.features) result.globalFeatures.push_back({tag, 1});
 
     const double lineFontScale = decl::pageLineEmScale(render, emScale, fontRatio, result);
-    FontOwner ownedShapeFont(nullptr, hb_font_destroy);
-    auto* shapeFont = justifyFont.get();
-    if (result.sclxAxis != 0) {
-      ownedShapeFont.reset(layout_.createFont(1, false));
-      shapeFont = ownedShapeFont.get();
-    }
-    if (result.sclxAxis != 0) hb_font_set_variation(shapeFont, HB_TAG('S', 'C', 'L', 'X'), result.sclxAxis);
-    auto lineLayout = shapeLine(layout_, targetWidth, frame.width, lineTextInfo, result, tajweedColor, lineFontScale, shapeFont, line.lineJustification, currentyPos, tajweedResults[index]);
+    auto lineLayout = shapeLine(layout_, targetWidth, frame.width, lineTextInfo, result, tajweedColor, lineFontScale, justifyFont.get(), line.lineJustification, currentyPos, tajweedResults[index]);
     lineLayout.type = line.lineType;
     decl::finishPageLine(render, result, lineLayout);
     if (adaptive) {

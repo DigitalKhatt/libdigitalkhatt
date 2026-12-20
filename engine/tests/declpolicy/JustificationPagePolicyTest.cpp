@@ -14,7 +14,7 @@ using namespace digitalkhatt::justify::runtime;
 namespace {
 
 DfaPagePolicySource fixture() {
-  return {{"Line", "Sura", "Bism"}, {{"sizing", "style", "SameSizeByPage", "", {{"min_fit", {1}, {}}}}, {"sizing", "style", "FontSizeXScale", "", {{"bounded_fit", {0.95, 1.2, 0.02, 0.02}, {}}}}, {"sizing", "default", "", "", {{"fixed_size", {1}, {}}}}, {"line", "type", "Bism", "basm2", {{"natural", {}, {}}, {"final_features", {}, {"bism"}}}}, {"line", "type", "Bism", "", {{"natural", {}, {}}, {"final_features", {}, {"basm"}}}}, {"line", "type", "Sura", "", {{"natural", {}, {}}}}, {"line", "default", "", "", {{"use_line_policy", {}, {}}}}, {"render", "style", "FontSize", "", {{"font_scale", {}, {}}, {"normal_output", {}, {}}}}, {"render", "style", "SCLX", "", {{"axis_output", {}, {}}}}, {"render", "style", "XScale", "", {{"xscale_output", {}, {}}}}, {"render", "default", "", "", {{"normal_output", {}, {}}}}}};
+  return {{"Line", "Sura", "Bism"}, {{"sizing", "style", "SameSizeByPage", "", {{"min_fit", {1}, {}}}}, {"sizing", "style", "FontSizeXScale", "", {{"bounded_fit", {0.95, 1.2, 0.02, 0.02}, {}}}}, {"sizing", "default", "", "", {{"fixed_size", {1}, {}}}}, {"line", "type", "Bism", "basm2", {{"natural", {}, {}}, {"final_features", {}, {"bism"}}}}, {"line", "type", "Bism", "", {{"natural", {}, {}}, {"final_features", {}, {"basm"}}}}, {"line", "type", "Sura", "", {{"natural", {}, {}}}}, {"line", "default", "", "", {{"use_line_policy", {}, {}}}}, {"render", "style", "FontSize", "", {{"font_scale", {}, {}}, {"normal_output", {}, {}}}}, {"render", "style", "XScale", "", {{"xscale_output", {}, {}}}}, {"render", "default", "", "", {{"normal_output", {}, {}}}}}};
 }
 
 bool expect(bool condition, const char* message) {
@@ -207,18 +207,13 @@ int main() {
   ok &= expect(near(pageLineEmScale(fontRule, 10, 1, result), 8) && result.xScale == 1, "font_scale consumes the residual before shaping");
   result.xScale = 0.8;
   ok &= expect(near(pageLineEmScale(fontRule, 10, 0.98, result), 9.8) && near(result.xScale, 0.8), "page size takes priority over per-line font scaling");
-  const auto& axisRule = pageRenderRule(policy, JustStyle::SCLX);
-  ok &= expect(pageLineEmScale(axisRule, 10, 1, result) == 10 && near(result.xScale, 0.8), "axis output leaves shaping scale unchanged");
   LineLayoutInfo output{};
   output.glyphs.push_back({});
   output.glyphs[0].parameters.set(ThirdAxis, 4);
   output.type = LineType::Line;
   output.fontSize = 10;
-  result.sclxAxis = 90;
-  finishPageLine(axisRule, result, output);
-  ok &= expect(near(output.fontSize, 8) && output.xscale == 1 && output.glyphs[0].parameters.value(ScaleXAxis) == 90 && output.glyphs[0].parameters.value(ThirdAxis) == 4, "axis output stores scale without replacing other glyph parameters");
   finishPageLine(pageRenderRule(policy, JustStyle::XScale), result, output);
-  ok &= expect(near(output.xscale, 0.8), "xscale output exposes body residual");
+  ok &= expect(near(output.xscale, 0.8) && output.fontSize == 10 && output.glyphs[0].parameters.value(ThirdAxis) == 4, "xscale only exposes the body residual");
   finishPageLine(pageRenderRule(policy, JustStyle::None), result, output);
   ok &= expect(output.xscale == 1, "normal output resets body xscale");
   output.type = LineType::Sura;

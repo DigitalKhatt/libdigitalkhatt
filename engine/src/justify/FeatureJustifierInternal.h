@@ -100,7 +100,9 @@ struct TextFontFeatures {
 };
 
 struct JustResultByLine {
+#ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
   float sclxAxis = 0;
+#endif
   std::vector<TextFontFeatures> globalFeatures = {};
   /* FontFeatures by character index in the line */
   std::map<int, std::vector<TextFontFeatures>> fontFeatures = {};

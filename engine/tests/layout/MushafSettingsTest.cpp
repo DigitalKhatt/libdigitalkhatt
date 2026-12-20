@@ -70,6 +70,15 @@ void justifierSettings() {
     require(justifierName(parseJustifier(name)) == name && !migrateLegacyJustifier(run),
             "Current settings must round trip without migration");
   }
+  for (const auto* policy : {"scale", "sclx"}) {
+    MushafRunOptions saved;
+    saved.justifier = "decl-policy";
+    saved.style = std::string_view(policy) == "sclx" ? "sclx" : "xscale";
+    saved.shrinkPolicy = policy;
+    migrateSavedFitting(saved);
+    require(saved.style == "xscale" && saved.shrinkPolicy == "none",
+            "Retired fitting recipes must skip font-specific shrinking");
+  }
   for (const auto* name : {"madina", "indopak", "experimental", "experimental2"}) {
     MushafRunOptions run;
     run.justifier = name;
@@ -81,8 +90,8 @@ void justifierSettings() {
     }
     rejects([&] { parseJustifier(name); }, "DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS=ON");
     require(migrateLegacyJustifier(run) && run.justifier == "decl-policy" &&
-            run.style == "xscale" && run.shrinkPolicy == "scale" && run.stretchPolicy.empty(),
-            "No shrinking must migrate to scale and inherit font stretch");
+            run.style == "xscale" && run.shrinkPolicy == "none" && run.stretchPolicy.empty(),
+            "No shrinking must migrate to none and inherit font stretch");
     run.justifier = name;
     run.shrink = "standard";
     run.shrinkPolicy.clear();

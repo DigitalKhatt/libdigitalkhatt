@@ -127,9 +127,8 @@ JustStyle parsePageFitting(std::string_view value) {
   if (value == "XScale") return JustStyle::XScale;
   if (value == "FontSize") return JustStyle::FontSize;
   if (value == "FontSizeXScale") return JustStyle::FontSizeXScale;
-  if (value == "SCLX") return JustStyle::SCLX;
   if (value == "AdaptiveMargins") return JustStyle::AdaptiveMargins;
-  throw std::runtime_error("--page-fitting must be None, SameSizeByPage, XScale, FontSize, FontSizeXScale, SCLX, or AdaptiveMargins");
+  throw std::runtime_error("--page-fitting must be None, SameSizeByPage, XScale, FontSize, FontSizeXScale, or AdaptiveMargins");
 }
 
 std::string_view pageFittingName(JustStyle style) {
@@ -144,12 +143,11 @@ std::string_view pageFittingName(JustStyle style) {
       return "FontSize";
     case JustStyle::FontSizeXScale:
       return "FontSizeXScale";
-    case JustStyle::SCLX:
-      return "SCLX";
     case JustStyle::AdaptiveMargins:
       return "AdaptiveMargins";
+    default:
+      throw std::runtime_error("Unknown page-fitting style");
   }
-  throw std::runtime_error("Unknown page-fitting style");
 }
 
 double parseFontSizeScale(const std::string& value) {
@@ -2099,7 +2097,7 @@ void usage(const char* program) {
                "                             Requires --line-list; cannot combine with policy comparison\n"
                "  --show-natural     Prepend an unjustified DigitalKhatt line at the base font size\n"
                "  --show-xscale      Prepend a natural line compressed horizontally to target (tight lines only)\n"
-               "  --page-fitting NAME  None, SameSizeByPage, XScale, FontSize, FontSizeXScale, SCLX, or AdaptiveMargins\n"
+               "  --page-fitting NAME  None, SameSizeByPage, XScale, FontSize, FontSizeXScale, or AdaptiveMargins\n"
                "                       Default FontSizeXScale (use XScale to keep the base size fixed)\n"
                "  --stretch-policy NAME  Override the declarative stretchpolicy named by linepolicy\n"
                "  --shrink-policy NAME  Override the declarative shrinkpolicy named by linepolicy\n"
@@ -2407,7 +2405,7 @@ int compareMedinaV4(int argc, char** argv) {
 #endif
                    "  (default decl-policy)\n"
                    "  --page-fitting XScale|None     (default XScale)\n"
-                   "  --shrink Standard|None         (default Standard, None uses scale with decl-policy)\n"
+                   "  --shrink Standard|None         (default Standard, None leaves fitting to the page style)\n"
                    "  --count N   Proof lines ranked by remaining overflow before page fitting (default 8)\n"
                    "  --pages A[-B]  --database FILE  --resources DIR  --features FILE\n"
                    "  --audit-axes  --verify-fit\n";
@@ -2446,7 +2444,7 @@ int compareMedinaV4(int argc, char** argv) {
   if (options.justType == JustType::DeclPolicy) {
     const auto& catalog = layout.compiledJustificationCatalog;
     if (!catalog) throw std::runtime_error("the font has no justification catalog");
-    const std::string name = options.shrinkType == ShrinkType::Standard ? "standard" : "scale";
+    const std::string name = options.shrinkType == ShrinkType::Standard ? "standard" : "none";
     options.justShrinkPolicy = catalog->shrinkPolicyIndex(name);
     if (options.justShrinkPolicy < 0) throw std::runtime_error("unknown shrink policy " + name);
     options.shrinkType = ShrinkType::None;

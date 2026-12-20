@@ -67,19 +67,27 @@ inline JustType parseJustifier(const std::string& name) {
   return type;
 }
 
+// Migrate saved recipes before command-line overrides. Explicit requests for
+// the removed axis fitting mode must not silently change the output.
+inline void migrateSavedFitting(MushafRunOptions& run) {
+  if (run.justifier != "decl-policy") return;
+  if (run.style == "sclx") run.style = "xscale";
+  if (run.shrinkPolicy == "scale" || run.shrinkPolicy == "sclx") run.shrinkPolicy = "none";
+}
+
 // Only migrate persisted selections. Explicit requests for an unavailable
 // engine must fail, so a comparison cannot silently switch algorithms.
 inline bool migrateLegacyJustifier(MushafRunOptions& run) {
   if (justify::legacyJustifiersEnabled || !justify::isLegacyJustifier(storedJustifier(run.justifier)))
     return false;
   if (run.shrinkPolicy.empty()) {
-    if (run.style == "sclx") run.shrinkPolicy = "sclx";
-    else if (run.shrink == "standard") run.shrinkPolicy = "standard";
-    else if (run.shrink == "none") run.shrinkPolicy = "scale";
+    if (run.shrink == "standard") run.shrinkPolicy = "standard";
+    else if (run.shrink == "none") run.shrinkPolicy = "none";
     else if (run.shrink == "test") run.shrinkPolicy = "all_sk01_20";
     else throw std::invalid_argument("Unknown shrink option: " + run.shrink);
   }
   run.justifier = "decl-policy";
+  migrateSavedFitting(run);
   run.shrink = "none";
   return true;
 }
@@ -97,7 +105,7 @@ inline std::string styleName(JustStyle value) {
 }
 inline JustStyle parseStyle(const std::string& name) {
   for (auto value : {JustStyle::None, JustStyle::SameSizeByPage, JustStyle::XScale, JustStyle::FontSize, JustStyle::FontSizeXScale, JustStyle::AdaptiveMargins, JustStyle::SCLX})
-    if (name == styleName(value)) return value;
+    if (name == styleName(value) && (value != JustStyle::SCLX || justify::legacyJustifiersEnabled)) return value;
   throw std::runtime_error("Unknown style: " + name);
 }
 inline std::string shrinkName(ShrinkType value) {

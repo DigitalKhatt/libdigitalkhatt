@@ -85,7 +85,7 @@ def main():
         export(args.font, 'single.otf')
         export(project/args.font.name, 'multiple.otf')
         assert tables(out/'single.otf') == tables(out/'multiple.otf'), 'Single/multi OTF table difference'
-        shared = ['--layout', 'qpc_v2_layout', '--justifier', 'decl-policy', '--shrink-policy', 'scale', '--style', 'xscale', '--shrink', 'none', '--no-force', '--no-report', '--no-pdf', '--no-notice', '--no-tajweed', '--pages', args.pages]
+        shared = ['--layout', 'qpc_v2_layout', '--justifier', 'decl-policy', '--shrink-policy', 'none', '--style', 'xscale', '--shrink', 'none', '--no-force', '--no-report', '--no-pdf', '--no-notice', '--no-tajweed', '--pages', args.pages]
         for name, font in [('single', args.font), ('multiple', project/args.font.name)]:
             run([args.mushaf, '--font', font, *shared, '--layout-binary', out/(name+'.bin'), '--output', out/(name+'.pdf')], name+'-corpus')
         for suffix in ['.bin', '.bin.json']:

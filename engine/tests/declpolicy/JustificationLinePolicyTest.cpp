@@ -21,8 +21,6 @@ struct Backend final : LineJustificationBackend {
   double glyphGain = 200;
   double glyphInput = 0;
   int glyphCalls = 0;
-  float axisValue = 0;
-  double axisWidth = 850;
   std::vector<std::pair<std::string, StageContinuation>> continuations;
   std::vector<bool> retainedStages;
   double measure(const std::vector<TextFontFeatures>& features, const std::vector<TextFontFeatures>&, double) override {
@@ -35,10 +33,6 @@ struct Backend final : LineJustificationBackend {
     ++glyphCalls;
     glyphInput = width;
     return width + glyphGain;
-  }
-  double measureSclx(float value) override {
-    axisValue = value;
-    return axisWidth;
   }
 };
 
@@ -100,8 +94,8 @@ int main() {
   const auto policy = compileLineJustificationPolicy(fixture());
   Backend backend;
   bool ok = true;
-  const std::vector<LinePolicyStep> scaleOnly{compileLinePolicyStep({.operation = "scale"}, false)};
-  auto scopedResult = executeLineJustificationPolicy({}, scaleOnly, {1000, 1200, 100, 0, 0}, backend);
+  const std::vector<LinePolicyStep> balanceOnly{compileLinePolicyStep({.operation = "balance"}, false)};
+  auto scopedResult = executeLineJustificationPolicy({}, balanceOnly, {1000, 1200, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::Shrink, "shrink recipe is recorded even without a glyph-action stage");
   scopedResult = executeLineJustificationPolicy({}, {}, {1200, 1000, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::Stretch, "stretch recipe is retained even if no stage changes the glyphs");
@@ -210,12 +204,11 @@ int main() {
       compileLinePolicyStep({.operation = "stage", .stage = "Fallback"}, false),
       compileLinePolicyStep({"fit_features", {}, {"t003"}}, false),
       compileLinePolicyStep({"all_features", {}, {"t004"}}, false),
-      compileLinePolicyStep({"fit_sclx", {100}, {}}, false),
       compileLinePolicyStep({.operation = "balance"}, false)};
   backend = {};
   backend.widths = {900};
   result = executeWith(stretch, undershootShrink, {950, 1000, 100, 2, 1}, backend);
-  ok &= expect(backend.trials.size() == 1 && backend.glyphCalls == 0 && backend.axisValue == 0 && result.globalFeatures.size() == 1 && near(result.addedSpaceAfterShrink, 50.0 / 3) && result.xScale == 1, "skip all later shrink operations, then balance simple and aya spaces equally");
+  ok &= expect(backend.trials.size() == 1 && backend.glyphCalls == 0 && result.globalFeatures.size() == 1 && near(result.addedSpaceAfterShrink, 50.0 / 3) && result.xScale == 1, "skip all later shrink operations, then balance simple and aya spaces equally");
   backend = {};
   backend.widths = {900};
   result = executeWith(stretch, undershootShrink, {950, 1000, 100, 0, 0}, backend);
@@ -236,25 +229,8 @@ int main() {
   result = executeWith(stretch, testShrink, {1000, 1000, 100, 1, 1}, backend);
   ok &= expect(result.isShrink && result.globalFeatures.size() == 2 && backend.trials.empty(), "an explicitly selected shrink recipe applies its declared list at exact width");
 
-  const std::vector<LinePolicyStep> axisShrink{compileLinePolicyStep({"fit_sclx", {100}, {}}, false)};
   backend = {};
-  result = executeWith(stretch, axisShrink, {800, 1000, 100, 1, 1}, backend);
-  ok &= expect(result.sclxAxis == 80 && result.globalFeatures.empty() && near(result.xScale, 800.0 / 850), "an explicitly selected axis shrink recipe measures the axis");
-  backend = {};
-  backend.axisWidth = 1000;
-  result = executeWith(stretch, axisShrink, {800, 1000, 100, 1, 1}, backend);
-  ok &= expect(result.sclxAxis == 0 && result.xScale == 1, "a non-reducing axis trial preserves the original result");
-
-  const std::vector<LinePolicyStep> thresholdAxis{compileLinePolicyStep({"fit_sclx", {100, 0.99}, {}}, false)};
-  backend.axisWidth = 805;
-  result = executeWith(stretch, thresholdAxis, {800, 1000, 100, 1, 1}, backend);
-  ok &= expect(result.sclxAxis == 80 && result.xScale == 1, "small residuals can retain the original font size");
-  backend.axisWidth = 850;
-  result = executeWith(stretch, thresholdAxis, {800, 1000, 100, 1, 1}, backend);
-  ok &= expect(near(result.xScale, 800.0 / 850), "larger overflow still reduces font size");
-  const std::vector<LinePolicyStep> scaleShrink{compileLinePolicyStep({"scale", {}, {}}, false)};
-  backend = {};
-  result = executeWith(stretch, scaleShrink, {800, 1000, 100, 0, 0}, backend);
+  result = executeWith(stretch, balanceOnly, {800, 1000, 100, 0, 0}, backend);
   ok &= expect(near(result.xScale, 0.8) && backend.trials.empty() && !result.isShrink, "default recipe scales without trials");
   backend = {};
   backend.glyphGain = 0;
@@ -278,6 +254,8 @@ int main() {
   ok &= expect(rejectsStretchStep([](auto& s) { s.arguments = {-1, 250}; }), "reject negative caps");
   ok &= expect(rejectsStretchStep([](auto& s) { s.arguments = {250}; }), "reject wrong arity");
   ok &= expect(rejectsStretchStep([](auto& s) { s.arguments[0] = std::numeric_limits<double>::infinity(); }), "reject non-finite values");
+  ok &= expect(rejectsShrinkStep([](auto& s) { s = {.operation = "scale"}; }), "reject obsolete scale step");
+  ok &= expect(rejectsShrinkStep([](auto& s) { s = {.operation = "fit_sclx", .arguments = {100}}; }), "reject obsolete axis fitting");
   ok &= expect(rejectsShrinkStep([](auto& s) { s.operation = "typo"; }), "reject unknown shrink operation");
   ok &= expect(rejectsShrinkStep([](auto& s) { s.features = {"too_long"}; }), "reject invalid feature tag");
   ok &= expect(rejectsShrinkStep([](auto& s) { s.features = {"t001", "t001"}; }), "reject repeated feature");
@@ -305,7 +283,7 @@ int main() {
   ok &= expect(rejectsLinePolicy(missingStretch), "require a named stretch policy");
   auto missingShrink = fixture();
   missingShrink.shrinkPolicy.clear();
-  ok &= expect(rejectsLinePolicy(missingShrink), "require a named shrink policy");
+  ok &= expect(compileLineJustificationPolicy(missingShrink).shrinkPolicy == "none", "omitted shrinking defaults to none");
   ok &= expect(policy.stretchPolicy == "standard" && policy.shrinkPolicy == "standard", "linepolicy selects both default recipe names");
   return ok ? 0 : 1;
 }

@@ -138,7 +138,7 @@ bool expect(bool condition, const char* message) {
 void setSingleStagePolicy(digitalkhatt::justify::JustificationDfaSource& source, std::vector<digitalkhatt::justify::DfaPhaseSource> phases, std::string policyName = "standard") {
   source.stages = {{.name = "Main", .phases = std::move(phases)}};
   source.stretchPolicies = {{.name = std::move(policyName), .steps = {{.operation = "stage", .stage = "Main"}}}};
-  source.shrinkPolicies = {{.name = "standard", .steps = {{.operation = "scale"}}}};
+  source.shrinkPolicies = {{.name = "standard", .steps = {{.operation = "balance"}}}};
 }
 
 }  // namespace
@@ -1543,7 +1543,7 @@ int main() {
     };
     multi.shrinkPolicies = {
         {.name = "standard", .steps = {{.operation = "fit_features", .features = {"sk01"}}, {.operation = "balance"}}},
-        {.name = "scale", .steps = {{.operation = "scale"}}},
+        {.name = "test", .steps = {{.operation = "all_features", .features = {"sk02"}}}},
     };
     const auto twoWay = compileJustificationCatalog(multi);
     ok &= expect(twoWay.stretchPolicies.size() == 2 &&
@@ -1559,8 +1559,9 @@ int main() {
     ok &= expect(twoWay.stretchPolicyIndex("aggressive") == 1 &&
                      twoWay.stretchPolicyIndex("absent") == -1,
                  "stretch policies are addressable by name");
-    ok &= expect(twoWay.shrinkPolicies.size() == 2 &&
-                     twoWay.shrinkPolicyIndex("scale") == 1 &&
+    ok &= expect(twoWay.shrinkPolicies.size() == 3 &&
+                     twoWay.shrinkPolicyIndex("test") == 1 &&
+                     twoWay.shrinkPolicyIndex("none") == 2 &&
                      twoWay.shrinkPolicyIndex("absent") == -1,
                  "shrink policies are compiled and addressable symmetrically");
     // The vocabulary is compiled once, so a fact bit means the same thing in
@@ -1613,7 +1614,7 @@ int main() {
     complete.selections.push_back({.name = "BlockedSelection", .choices = {{"ArbitraryRuleName", "last", "selected_only"}}, .traversal = "last_first", .forbidRecorded = {"ArbitraryRecordName"}});
     complete.stages = {{.name = "First", .phases = {{"ArbitrarySelectionName", 1}}}, {.name = "Second", .phases = {{"BlockedSelection", 1}}}};
     complete.stretchPolicies = {{.name = "standard", .steps = {{.operation = "cap_spaces", .arguments = {250, 250}}, {.operation = "stage", .stage = "First"}, {.operation = "fit_features", .features = {"kr01"}}, {.operation = "stage", .stage = "Second"}, {.operation = "fill_spaces"}}}};
-    complete.shrinkPolicies = {{.name = "standard", .steps = {{.operation = "scale"}}}};
+    complete.shrinkPolicies = {{.name = "standard", .steps = {{.operation = "balance"}}}};
     DfaLinePolicySource completeLinePolicy;
     completeLinePolicy.stretchPolicy = "standard";
     completeLinePolicy.shrinkPolicy = "standard";
@@ -1626,6 +1627,23 @@ int main() {
       return FixedSlotActionResult::Positive;
     });
     ok &= expect(completeActions == 1, "selection records persist between stage invocations in one stretch recipe");
+
+    auto plain = complete;
+    plain.linePolicy->shrinkPolicy.clear();
+    const auto optional = compileJustificationCatalog(plain);
+    ok &= expect(optional.linePolicy->shrinkPolicyIndex == optional.shrinkPolicyIndex("none") &&
+                     optional.shrinkPolicyIndex("standard") == 0,
+                 "omitting shrink leaves declared recipes available without selecting one");
+    plain.shrinkPolicies.clear();
+    const auto plainCatalog = compileJustificationCatalog(plain);
+    const auto& fallback = plainCatalog.shrinkPolicy(plainCatalog.linePolicy->shrinkPolicyIndex);
+    ok &= expect(plainCatalog.shrinkPolicies.size() == 1 && fallback.name == "none" &&
+                     fallback.steps.size() == 1 && fallback.steps.front().operation == LineStepOp::Balance,
+                 "fonts without shrink features leave the residual to page fitting");
+    plain.linePolicy->shrinkPolicy = "none";
+    const auto explicitNone = compileJustificationCatalog(plain);
+    ok &= expect(explicitNone.linePolicy->shrinkPolicyIndex == plainCatalog.linePolicy->shrinkPolicyIndex,
+                 "explicit shrink none and omitted shrink select the same recipe");
 
     bool rejectedUnknownStage = false;
     try {
@@ -1656,17 +1674,17 @@ int main() {
     ok &= expect(rejectedRange, "an out-of-range stretch policy index is rejected");
     bool rejectedShrinkRange = false;
     try {
-      (void)twoWay.shrinkPolicy(2);
+      (void)twoWay.shrinkPolicy(3);
     } catch (const std::out_of_range&) {
       rejectedShrinkRange = true;
     }
     ok &= expect(rejectedShrinkRange, "an out-of-range shrink policy index is rejected");
   }
 
-  // Every catalog has explicitly named stretch and shrink policies.
+  // Declared recipes keep their indices ahead of the built-in fallback.
   ok &= expect(compiled.stretchPolicies.size() == 1 &&
                    compiled.stretchPolicies[0].name == "standard" &&
-                   compiled.shrinkPolicies.size() == 1 &&
+                   compiled.shrinkPolicies.size() == 2 &&
                    compiled.shrinkPolicies[0].name == "standard",
                "the named stretch and shrink policies are preserved");
 

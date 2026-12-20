@@ -1527,7 +1527,7 @@ justdfa_stretch_policy
 	;
 
 justdfa_shrink_policy_list
-	: justdfa_shrink_policy { $$ = {std::move($1)}; }
+	: %empty { $$ = {}; }
 	| justdfa_shrink_policy_list justdfa_shrink_policy { $$ = std::move($1); $$.push_back(std::move($2)); }
 	;
 

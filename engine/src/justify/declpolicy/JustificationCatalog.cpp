@@ -1110,15 +1110,18 @@ CompiledJustificationCatalog compileJustificationCatalog(
                                       .steps = compileRecipeSteps(policy, true)});
   }
 
-  if (source.shrinkPolicies.empty()) throw std::invalid_argument("justification catalog " + source.name + " has no shrink policy");
   for (const auto& policy : source.shrinkPolicies) {
     if (policy.name.empty()) throw std::invalid_argument("shrink policy has no name");
+    if (policy.name == "none") throw std::invalid_argument("shrink policy name none is reserved");
     if (result.shrinkPolicyIndex(policy.name) >= 0) throw std::invalid_argument("duplicate shrink policy " + policy.name);
     result.shrinkPolicies.push_back({.name = policy.name,
                                      .parameterQuantization = policy.parameterQuantization.value_or(kDefaultProportionalParameterQuantization),
                                      .candidateWidth = candidateWidthMode(policy.candidateWidth.value_or("advance")),
                                      .steps = compileRecipeSteps(policy, false)});
   }
+
+  // No font-specific shrinking. Leave the residual ratio to page fitting.
+  result.shrinkPolicies.push_back({.name = "none", .steps = {{.operation = LineStepOp::Balance}}});
 
   if (result.linePolicy) {
     result.linePolicy->stretchPolicyIndex = result.stretchPolicyIndex(result.linePolicy->stretchPolicy);

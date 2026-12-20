@@ -16,7 +16,6 @@ JustStyle styleValue(const std::string& value) {
   if (value == "XScale") return JustStyle::XScale;
   if (value == "FontSize") return JustStyle::FontSize;
   if (value == "FontSizeXScale") return JustStyle::FontSizeXScale;
-  if (value == "SCLX") return JustStyle::SCLX;
   if (value == "AdaptiveMargins") return JustStyle::AdaptiveMargins;
   throw std::invalid_argument("unknown pagepolicy style " + value);
 }
@@ -141,8 +140,6 @@ PageJustificationPolicy compilePageJustificationPolicy(const DfaPagePolicySource
             rule.output = PageOutputOp::Normal;
           else if (step.operation == "xscale_output")
             rule.output = PageOutputOp::XScale;
-          else if (step.operation == "axis_output")
-            rule.output = PageOutputOp::AxisFont;
           else
             throw std::invalid_argument("unknown pagepolicy rendering operation " + step.operation);
         }
@@ -237,11 +234,7 @@ double pageLineEmScale(const PageRenderRule& rule, double emScale, double pageRa
 }
 
 void finishPageLine(const PageRenderRule& rule, const runtime::JustResultByLine& result, LineLayoutInfo& line) {
-  if (rule.output == PageOutputOp::AxisFont) {
-    line.fontSize *= result.xScale;
-    line.xscale = 1;
-    for (auto& glyph : line.glyphs) glyph.parameters.set(ScaleXAxis, result.sclxAxis);
-  } else if (line.type == LineType::Line) {
+  if (line.type == LineType::Line) {
     line.xscale = rule.output == PageOutputOp::XScale ? result.xScale : 1;
   }
 }

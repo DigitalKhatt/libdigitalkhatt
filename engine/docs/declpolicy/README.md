@@ -16,14 +16,14 @@ Use the following settings for workspace validation.
 | Font | Stretch policy | Shrink policy | Style |
 | --- | --- | --- | --- |
 | New Madina V4 | `experimental` | `standard` | `xscale` |
-| New Madina V2 | `experimental` | `scale` | `xscale` |
-| Alshamiya | `experimental` | `scale` | `xscale` |
-| IndoPak | `simple` | `scale` | `xscale` |
+| New Madina V2 | `experimental` | `none` | `xscale` |
+| Alshamiya | `experimental` | `none` | `xscale` |
+| IndoPak | `simple` | `none` | `xscale` |
 | Old Madina | `staged_pool` | `standard` | `adaptive-margins` |
 
 Use `--shrink-policy` to select the named policy and leave `--shrink none`.
 For example, New Madina V2 needs `--justifier decl-policy --style xscale
---shrink-policy scale` because the font defaults to `standard` for V4.
+--shrink-policy none` because the font defaults to `standard` for V4.
 Old Madina defaults to `weighted_native`, so pass `--shrink-policy standard`
 for the standard regression run. Use `--stretch-policy` for explicit overrides.
 
@@ -118,7 +118,9 @@ The sections have intentionally separate responsibilities:
 - `stages` groups reusable selection phases, priorities, allocators, and repetition budgets;
 - `stretchpolicy` and `shrinkpolicy` define complete ordered recipes.
 
-A catalog carries one or more named recipes in each direction. Everything else
+A catalog requires a named stretch recipe. Shrink recipes are optional.
+Every catalog provides `none` for lines that should skip font-specific shrinking.
+Everything else
 -- facts, opportunities, attachments, shared actions, selections, and the `pagepolicy` and
 `linepolicy` -- belongs to the catalog and is shared, so every recipe uses one
 compiled DFA and one interned id space; a fact bit means the same thing in all
@@ -133,8 +135,7 @@ deliberate. Separate catalogs would each intern their own fact bits and build
 their own transition table, so nothing could be shared without the compiler
 reconstructing which parts happened to be identical. Every recipe is scheduled
 over one shared DFA, which is why adding a policy costs only its own ordered
-steps. Every catalog must declare at least one named policy in each direction;
-`linepolicy` selects them with `stretch Name;` and `shrink Name;`.
+steps. In `linepolicy`, `stretch Name;` is required and `shrink Name;` is optional.
 
 `table(justdfa)` is a DigitalKhatt extension to the feature-file grammar. It is
 declarative metadata and never produces a GSUB or GPOS lookup, so moving or
@@ -725,7 +726,15 @@ shaping backend. `JustificationLinePolicy.cpp` compiles and executes the
 recipes, independently of HarfBuzz. `JustificationShaping.cpp` remains the
 shared measurement/final-shaping implementation.
 
-The line policy selects one named default recipe in each direction. For example:
+Omit `shrink` to leave fitting to the page style. For example, IndoPak uses
+
+```fea
+linepolicy {
+  stretch simple;
+}
+```
+
+A font that shrinks through substitutions can select a default shrink recipe.
 
 ```fea
 linepolicy {
@@ -750,11 +759,17 @@ shrinkpolicy standard {
   fit_features [sk01 sk02 sk03 sk04 sk05 sk06 sk07 sk08 sk09 sk10 sk11 sk12 sk13 sk14 sk15 sk16 sk17 sk18 sk19 sk20];
   balance;
 }
-
-shrinkpolicy scale {
-  scale;
-}
 ```
+
+Omitting `shrink` selects the built-in `none` recipe even when the font
+declares other shrink recipes. An explicit `shrink none;` has the same
+effect. Pass `--shrink-policy none` at runtime to bypass a font's named
+default without editing the feature file.
+
+The `none` recipe runs only `balance`. For an overfull line it supplies
+`target / width` without trying substitutions or changing space advances.
+XScale applies this ratio horizontally. No Style leaves the line at natural width.
+The font can still expose an SCLX variation axis to external applications.
 
 The initial measured width selects stretch only when below the target;
 otherwise it selects shrink, including at exact equality. The corresponding
@@ -791,12 +806,6 @@ index for tests and comparison tools. `ShrinkType` is not consulted by
   spacing is converted from the measurement em to the final font scale and
   rounded with a carried remainder across spaces. No Style leaves remaining
   overshoot unscaled; a fitting style can apply the residual scale.
-- `fit_sclx base` measures SCLX at `base * target / width` and retains the axis
-  only if it reduces width. Scaling fits the residual. The optional second
-  argument retains the requested axis for any positive measured width and
-  applies residual scaling only below that ratio. With `fit_sclx 100 0.99`,
-  a residual requiring at most 1% shrink preserves the font size.
-- `scale` directly sets horizontal scaling to `target / width`.
 
 The compiler rejects unknown operations, invalid numeric arguments, malformed
 or repeated feature tags, empty or duplicate recipes, and missing policy
@@ -807,7 +816,7 @@ in the separate page policy below.
 
 ### Weighted shrinking
 
-OldMadina currently defaults to `shrinkpolicy weighted_native_spacebefore`;
+OldMadina currently defaults to `shrinkpolicy weighted_native`;
 `standard` retains a whole-line feature schedule for comparison. The
 feature-based `weighted` recipe keeps
 `sk01`–`sk03` as global compact-form/kerning steps, then offers `sk04` and `sk05`
@@ -837,8 +846,8 @@ The toolbar shows declared shrink recipes only for Declarative policy and
 legacy shrink rules only in opt-in builds with a legacy engine selected.
 HarfBuzz and No Justification expose neither shrink selector and offer only
 their supported fitting styles (No Style, XScale and FontSize). Declarative
-fitting choices come from the loaded font's page policy; SCLX Axis is shown
-only when its selected shrink recipe uses `fit_sclx`.
+fitting choices come from the loaded font's page policy. The shrink selector
+is hidden when the only choice is `none`.
 Each engine retains its fitting preference across switching and font reloads.
 The Font default entry also identifies the actual declared shrink recipe.
 
@@ -894,7 +903,7 @@ width after that scale. Spacing A/B comparisons keep internal glyph coordinates
 unchanged and redistribute width only through word spaces.
 `--page-fitting XScale` keeps the base font size fixed while permitting residual
 horizontal scaling; `--page-fitting FontSizeXScale` allows the usual page
-adjustments. Other supported styles are None, SameSizeByPage, FontSize and SCLX.
+adjustments. Other supported styles are None, SameSizeByPage, FontSize and AdaptiveMargins.
 Explicit size/fitting options are recorded in PDF labels and console output.
 Add `--show-natural` to prepend the unjustified DigitalKhatt line, and
 `--show-xscale` to prepend a horizontally compressed natural line for tight
@@ -1175,7 +1184,6 @@ pagepolicy {
 
   render style FontSize { font_scale; normal_output; }
   render style FontSizeXScale { xscale_output; }
-  render style SCLX { axis_output; }
   render style XScale { xscale_output; }
   render default { normal_output; }
 }
@@ -1206,9 +1214,6 @@ numeric arguments, malformed features and conflicting treatments.
   shaping font size, but only when page sizing has not already changed it.
 - `normal_output` leaves body-line output xscale at 1; `xscale_output`
   exposes the residual scale for body lines, leaving headings unchanged.
-- `axis_output` transfers residual scaling to font-size metadata and records
-  the existing SCLX result. It applies to every line, preserving the prior
-  SCLX path; it is not yet a generic multi-axis representation.
 
 Rendering operations have fixed lifecycle phases: `font_scale` acts before
 shaping, the selected output operation after shaping. They are not arbitrary
@@ -1289,10 +1294,10 @@ Experimental2 comparison, and `--snapshot-engine experimental2`.
 With the option off, explicit legacy requests fail with a rebuild hint.
 VisualMetaFont and the Mushaf CLI convert saved engine selections in memory
 to `decl-policy`. The CLI prints the conversion. The settings file stays
-unchanged until explicitly saved. Page fitting and explicit recipes are
-preserved. With no named shrink recipe, `none` selects `scale`, `standard`
-selects `standard`, and `test` selects `all_sk01_20`. Axis fitting selects
-`sclx`. Fonts must declare the requested policies. The editor uses HarfBuzz
+unchanged until explicitly saved. Saved `scale` recipes map to `none`.
+A saved SCLX fitting selection migrates to XScale. Legacy `standard` uses
+the corresponding recipe when available and `test` selects `all_sk01_20`.
+The editor uses HarfBuzz
 if a font lacks a complete page and line policy. To reproduce a historical
 result, enable the legacy build before opening the saved settings.
 
