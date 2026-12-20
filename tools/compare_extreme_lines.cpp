@@ -2083,7 +2083,7 @@ void usage(const char* program) {
                "                     kashida/terminal rank the largest individual added nominal advance\n"
                "                     in font units (1000/em), excluding GPOS and page scaling; all pages are justified\n"
                "                     terminal includes the expanded-form substitution; kashida measures axis extension\n"
-               "  --justifier NAME   decl-policy or experimental2 (default experimental2)\n"
+               "  --justifier NAME   decl-policy or experimental2 (default decl-policy)\n"
                "  --text-width N    Nominal text width; must agree with explicitly supplied page geometry\n"
                "  --page-width N    Physical page width in font units (default 17000)\n"
                "  --left-margin N   Nominal left margin in font units (default 300)\n"
@@ -2352,7 +2352,7 @@ int compareMedinaV4(int argc, char** argv) {
   fs::path database{DIGITALKHATT_QURAN_DATABASE}, resources{DIGITALKHATT_METAFONT_RESOURCES};
   fs::path catalogFile, project, features, pdf;
   int count = 8, first = 1, last = 604;
-  JustOption options{JustType::Experimental, JustStyle::XScale, ShrinkType::Standard};
+  JustOption options{JustType::DeclPolicy, JustStyle::XScale, ShrinkType::Standard};
   bool auditAxes = false;
   bool verifyFit = false;
   for (int i = 2; i < argc; ++i) {
@@ -2364,7 +2364,7 @@ int compareMedinaV4(int argc, char** argv) {
     auto settingName = [&](std::string_view enabled) {
       auto name = value();
       for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      if (name != "none" && name != enabled)
+      if (name != "none" && name != enabled && !(arg == "--justifier" && name == "experimental"))
         throw std::runtime_error("madina-v4 " + arg + " must be " + std::string(enabled) + " or none");
       return name;
     };
@@ -2383,7 +2383,7 @@ int compareMedinaV4(int argc, char** argv) {
     else if (arg == "--features")
       features = fs::absolute(value());
     else if (arg == "--justifier")
-      options.justType = digitalkhatt::parseJustifier(settingName("experimental"));
+      options.justType = digitalkhatt::parseJustifier(settingName("decl-policy"));
     else if (arg == "--page-fitting")
       options.justStyle = digitalkhatt::parseStyle(settingName("xscale"));
     else if (arg == "--shrink")
@@ -2397,9 +2397,9 @@ int compareMedinaV4(int argc, char** argv) {
       last = dash == std::string::npos ? first : parseGeometryValue(range.substr(dash + 1), arg);
     } else if (arg == "-h" || arg == "--help") {
       std::cout << "Usage: " << argv[0] << " madina-v4 --catalog FILE -o FILE.pdf [options] madina.mp\n"
-                   "  --justifier Experimental|None  (default Experimental)\n"
+                   "  --justifier decl-policy|None  (default decl-policy, Experimental for legacy comparisons)\n"
                    "  --page-fitting XScale|None     (default XScale)\n"
-                   "  --shrink Standard|None         (default Standard, active with Experimental)\n"
+                   "  --shrink Standard|None         (default Standard, None uses scale with decl-policy)\n"
                    "  --count N   Proof lines ranked by remaining overflow before page fitting (default 8)\n"
                    "  --pages A[-B]  --database FILE  --resources DIR  --features FILE\n"
                    "  --audit-axes  --verify-fit\n";
@@ -2435,6 +2435,14 @@ int compareMedinaV4(int argc, char** argv) {
   OtLayout layout(&mpFont, true, true);
   layout.useNormAxisValues = false;
   layout.loadLookupFile(features.empty() ? (project.parent_path() / "features.fea").string() : features.string());
+  if (options.justType == JustType::DeclPolicy) {
+    const auto& catalog = layout.compiledJustificationCatalog;
+    if (!catalog) throw std::runtime_error("the font has no justification catalog");
+    const std::string name = options.shrinkType == ShrinkType::Standard ? "standard" : "scale";
+    options.justShrinkPolicy = catalog->shrinkPolicyIndex(name);
+    if (options.justShrinkPolicy < 0) throw std::runtime_error("unknown shrink policy " + name);
+    options.shrinkType = ShrinkType::None;
+  }
   OtLayout::EMSCALE = 1;
   const int unit = 1 << OtLayout::SCALEBY;
   const int target = OtLayout::TextWidth * unit;
@@ -2576,7 +2584,7 @@ int main(int argc, char** argv) {
     RankingMode rankingMode = RankingMode::Natural;
     bool applyForce = true;
     BaselineOptions baselineOptions;
-    JustType engine = JustType::Experimental2;
+    JustType engine = JustType::DeclPolicy;
     std::optional<double> requestedFontSizeScale;
     std::optional<int> requestedTextWidth;
     std::optional<int> requestedPageWidth, requestedLeftMargin, requestedRightMargin;

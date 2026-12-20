@@ -8,21 +8,25 @@ reference.
 ### Selecting a font policy
 
 Choose **Declarative policy** in VisualMetaFont or pass `--justifier decl-policy`
-to `digitalkhatt_generate_mushaf`. Each font includes its own
-`justification-policy.fea`. The previous engines remain selectable for comparison.
+to `digitalkhatt_generate_mushaf`. The font selects its stretch policy in
+`linepolicy`. New Madina, Alshamiya and IndoPak declare it in
+`justification-policy.fea`. Old Madina declares it in `features.fea`.
+The `experimental` stretch policy runs inside the declarative engine.
+Use the following settings for workspace validation.
 
 | Font | Stretch policy | Shrink policy | Style |
 | --- | --- | --- | --- |
 | New Madina V4 | `experimental` | `standard` | `xscale` |
 | New Madina V2 | `experimental` | `scale` | `xscale` |
 | Alshamiya | `experimental` | `scale` | `xscale` |
-| IndoPak, Tarteel | `tarteel` | `sclx` | `sclx` |
-| IndoPak, horizontal scaling | `tarteel` | `scale` | `xscale` |
+| IndoPak | `simple` | `scale` | `xscale` |
+| Old Madina | `staged_pool` | `standard` | `adaptive-margins` |
 
-Use `--stretch-policy` and `--shrink-policy` to override a font's defaults.
-For example, use `--justifier decl-policy --style sclx --shrink-policy sclx`
-for the Tarteel axis treatment. The app measures with Skia. The native
-engine uses the same scheduling decisions with its own measured widths.
+Use `--shrink-policy` to select the named policy and leave `--shrink none`.
+For example, New Madina V2 needs `--justifier decl-policy --style xscale
+--shrink-policy scale` because the font defaults to `standard` for V4.
+Old Madina defaults to `weighted_native`, so pass `--shrink-policy standard`
+for the standard regression run. Use `--stretch-policy` for explicit overrides.
 
 ### Source and glyph recognition
 
@@ -43,7 +47,7 @@ different overlapping match.
   starting with U+06DD has verse spaces on both sides even when a pause
   sign follows the digits. Standalone hamza ends a joining run.
   `traversal reverse_best` visits words from last to first and attempts
-  only the preferred match in each word on each pass. Tarteel gives a
+  only the preferred match in each word on each pass. IndoPak gives a
   200-unit space up to 100 extra units in text and 200 around a verse
   before running two passes.
 
@@ -1268,6 +1272,22 @@ Experimental2, so they stop meaning anything once Experimental2 is retired.
 `tests/declpolicy/golden/` holds a recorded baseline of each engine's own output, checked
 with `--check-snapshot`, so the regression net survives that changeover.  See
 `tests/declpolicy/golden/README.md`.
+
+## Retiring the legacy engines
+
+1. Record approved live and exported-font snapshots before changing the
+   engine list. Check narrow, normal and wide widths, including the V4
+   artwork profile. Review IndoPak separately because `simple` chooses
+   different stretch sites from the old `indopak` engine.
+2. Migrate saved engine selections at the settings boundary. Preserve
+   serialized enum values, page fitting and named shrink policies. Require
+   an explicit choice for ambiguous settings and fonts without a policy.
+3. Switch the VisualMetaFont selector, CLI, Mushaf WASM entry point and
+   comparison tests to the supported engines. Keep `none` for natural layout.
+   Check the snapshot tests before removing the shared legacy dispatch.
+4. Remove the legacy `FeatureJustifier` implementation once no clients
+   require it. Keep the shared shaping and measurement helpers. Run the
+   same snapshots again, including HarfBuzz and independent OpenType checks.
 
 ## Where the time goes
 
