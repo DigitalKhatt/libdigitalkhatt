@@ -1097,6 +1097,10 @@ OtLayout::OtLayout(MPFont* font, bool extended, bool generateVariableOpenType, F
 
   toOpenType = new ToOpenType(this);
 
+  // The normalized advance and anchor callbacks use variation coordinates
+  // 0 and 1 for the joins. A font with only SCLX needs native units instead.
+  if (extended) useNormAxisValues = toOpenType->hasLeadingTatweelAxes();
+
   toOpenType->populateGlyphs();
 }
 

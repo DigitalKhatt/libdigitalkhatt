@@ -101,9 +101,8 @@ double normalizedTatweel(const OtLayout& layout, std::uint16_t glyph,
 digitalkhatt::ByteBuffer serializeSubstitutionParameters(
     const OtLayout& layout, std::uint16_t glyph, GlyphParameters parameters) {
   if (layout.useNormAxisValues) {
-    for (digitalkhatt::GlyphAxisId axis = 2; axis < parameters.size(); ++axis)
-      if (parameters.value(axis) != 0)
-        throw std::runtime_error("Normalized custom substitutions support only tatweels");
+    // OtLayout::glyphParameters converts only the two join axes back to
+    // design units. Other parameters use their native units in both modes.
     parameters.lefttatweel = normalizedTatweel(layout, glyph, parameters.lefttatweel, true);
     parameters.righttatweel = normalizedTatweel(layout, glyph, parameters.righttatweel, false);
   }

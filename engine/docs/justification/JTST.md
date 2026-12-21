@@ -171,6 +171,20 @@ advances. Both renderings share the same scale and right edge.
 
 The compiler resolves lookup names to indices for the live font and for
 CFF2 fonts exported with `digitalkhatt_generate_opentype --extended`.
+
+Extended GSUB SingleSubst format 11 and AlternateSubst format 10 carry
+signed 16.16 adjustments keyed by MetaPost parameter number. The DigitalKhatt
+shaper resolves each number through the font's axis registry. For example,
+the horizontal scale uses parameter 100 even when it is the only exported
+variation axis.
+
+By default the two join adjustments use normalized coordinates only when
+`leftTatweel` and `rightTatweel` occupy the first two variation slots in
+that order. Otherwise the shaper uses design units for both joins. All
+additional parameters always use design units. Regenerate older extended
+exports that used normalized joins without these axes, or set
+`useNormAxisValues` to match the writer when reading those files.
+
 JTST 1.0 uses big-endian integers. Fields are listed in storage order, and
 each `Offset16` is an unsigned 16-bit byte offset.
 

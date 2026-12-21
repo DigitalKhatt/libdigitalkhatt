@@ -86,6 +86,12 @@ ToOpenType::ToOpenType(OtLayout* layout) : ot_layout{layout} {
   isComponentsEnabled = false;
   setAxes();
 }
+
+bool ToOpenType::hasLeadingTatweelAxes() const {
+  return exportAxes.size() >= 2 && exportAxes[0]->name == "leftTatweel" &&
+         exportAxes[1]->name == "rightTatweel";
+}
+
 void ToOpenType::setAxes() {
   exportAxes.clear();
   axisNameIds.clear();

@@ -260,6 +260,7 @@ public:
   const uint16_t AxisNameId = 256;
 
   void setAxes();
+  bool hasLeadingTatweelAxes() const;
 
   std::pair<int, int> getDeltaSetEntry(DefaultDelta delta, const int subregionIndex, std::vector<std::map<std::vector<int>, int>>& delatSets);
   std::pair<int, int> getDeltaSetEntry(DefaultDelta delta, const int subregionIndex) {

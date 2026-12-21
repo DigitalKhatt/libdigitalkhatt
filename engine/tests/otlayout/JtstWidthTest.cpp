@@ -1,5 +1,7 @@
 #include "MPFont.h"
+#include "Layout/Lookup.h"
 #include "Layout/OtLayout.h"
+#include "Layout/Subtable.h"
 #include "digitalkhatt/project/GlyphSources.h"
 #include <cstdint>
 #include <filesystem>
@@ -64,6 +66,43 @@ static Result shape(hb_font_t* font, const char* text, int target,
   if (target) require(advance == result.width, "The API must return the positioned width");
   hb_buffer_destroy(buffer);
   return result;
+}
+
+static void checkParameterSubstitutions(OtLayout& layout) {
+  const auto source = layout.glyphCodePerName.at("heh.isol");
+  const auto target = layout.glyphCodePerName.at("behshape.medi");
+  const auto extra = layout.axisRegistry.add("testAxis", 37);
+  // The join values are exactly representable even after division by 20.
+  GlyphParameters expected{.lefttatweel = 0.625, .righttatweel = 1.25,
+                           .third = -2, .fourth = 3.5, .fifth = -1.25, .scalex = 105};
+  expected.set(extra, 7.25);
+  for (auto type : {Lookup::single, Lookup::alternate}) {
+    auto* lookup = new Lookup(&layout);
+    lookup->name = lookup->feature = type == Lookup::single ? "axs1" : "axs2";
+    lookup->type = type;
+    layout.addLookup(lookup);
+    if (type == Lookup::single) {
+      auto* table = new SingleSubtableWithParameters(lookup);
+      table->subst[source] = {.glyphCode = target, .parameters = expected};
+      lookup->subtables.push_back(table);
+    } else {
+      auto* table = new AlternateSubtableWithParameters(lookup);
+      table->alternates[source].emplace_back(target, expected);
+      lookup->subtables.push_back(table);
+    }
+  }
+  for (bool normalized : {false, true}) {
+    layout.useNormAxisValues = normalized;
+    layout.dirty = true;
+    auto* font = layout.createFont(1, true, true);
+    for (const auto feature : {HB_TAG('a','x','s','1'), HB_TAG('a','x','s','2')}) {
+      const auto result = shape(font, "ه", 0, false, feature);
+      require(result.glyphs.size() == 1 && result.glyphs.front() == target &&
+                  layout.glyphParameters(target, result.instances.front()) == expected,
+              "Extended GSUB must round-trip every registered coordinate");
+    }
+    hb_font_destroy(font);
+  }
 }
 
 static void checkPublicApi(hb_font_t* font) {
@@ -147,7 +186,7 @@ int main(int argc, char** argv) {
                       read(resources / "vmf.mp") + read(project), project);
     digitalkhatt::project::ProjectGlyphSources::load(project).registerWith(mp);
     OtLayout layout(&mp, true, true);
-    layout.useNormAxisValues = false;
+    require(!layout.useNormAxisValues, "A scale axis alone cannot represent the two join axes");
     layout.loadLookupFile("features.fea");
     auto* font = layout.createFont(1);
     checkPublicApi(font);
@@ -258,6 +297,7 @@ int main(int argc, char** argv) {
     require(shape(font, text, base.width + 130, false, HB_TAG('s','h','r','1')).width == base.width + 130,
             "An ordinary feature remains active when its lookup is outside the JTST schedule");
     hb_font_destroy(font);
+    checkParameterSubstitutions(layout);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
