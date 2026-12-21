@@ -59,6 +59,13 @@ set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "" FORCE)
 set(PCRE2_SUPPORT_LIBEDIT OFF CACHE BOOL "" FORCE)
 set(PCRE2_SUPPORT_LIBREADLINE OFF CACHE BOOL "" FORCE)
 
+# Compile frequently reused Tajweed expressions on supported desktop targets.
+# Keep PCRE2's interpreter on mobile and WebAssembly, and respect explicit OFF.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|Windows)$" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|ARM64|aarch64|x86_64|AMD64|amd64)$")
+  set(PCRE2_SUPPORT_JIT ON CACHE BOOL "Enable PCRE2 just-in-time compilation")
+endif()
+
 FetchContent_MakeAvailable(pcre2)
 
 # ---------------------------------------------------------------------------

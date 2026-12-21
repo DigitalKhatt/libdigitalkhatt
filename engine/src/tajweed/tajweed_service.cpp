@@ -4,8 +4,7 @@
 // See tajweed_service.h for build requirements (PCRE2 >= 10.43, 16-bit,
 // UCP/UTF, variable-length lookbehind support).
 
-#define PCRE2_CODE_UNIT_WIDTH 16
-#include <pcre2.h>
+#include "../Pcre2Match.h"
 
 #include "digitalkhatt/core/tajweed/tajweed_service.h"
 
@@ -71,6 +70,7 @@ class CompiledTajweedRegex {
           "pcre2_compile failed at offset " + std::to_string(erroroffset) +
           ": " + msg);
     }
+    pcre2_jit_compile(code_, PCRE2_JIT_COMPLETE);
     matchData_ = pcre2_match_data_create_from_pattern(code_, nullptr);
   }
 
@@ -147,14 +147,7 @@ class CompiledTajweedRegex {
 
     std::optional<Match> next() {
       if (offset_ > subject_->size()) return std::nullopt;
-      int rc = pcre2_match(
-          owner_->code_,
-          reinterpret_cast<PCRE2_SPTR>(subject_->c_str()),
-          subject_->size(),
-          offset_,
-          0,
-          owner_->matchData_,
-          nullptr);
+      const int rc = matchUtf16(owner_->code_, *subject_, offset_, owner_->matchData_);
       if (rc < 0) return std::nullopt;  // no more matches (PCRE2_ERROR_NOMATCH)
 
       PCRE2_SIZE* ov = pcre2_get_ovector_pointer(owner_->matchData_);

@@ -247,27 +247,19 @@ static hb_position_t floatToHarfBuzzPosition(double value) {
   return static_cast<hb_position_t>(value * (1 << OtLayout::SCALEBY));
 }
 
-static hb_position_t getGlyphHorizontalAdvance(hb_font_t* hbFont, void* fontData, hb_codepoint_t glyph, GlyphParameters parameters, void* userData) {
-  OtLayout* layout = reinterpret_cast<OtLayout*>(fontData);
-
-  const auto glyphName = layout->glyphNamePerCode.find(glyph);
-  if (glyphName == layout->glyphNamePerCode.end()) {
-    // std::cout << "Glyph " << glyph << " not found" << std::endl;
+static hb_position_t unscaledAdvance(OtLayout* layout, hb_codepoint_t glyph, const GlyphParameters& parameters) {
+  const auto name = layout->glyphNamePerCode.find(glyph);
+  if (name == layout->glyphNamePerCode.end() || layout->glyphGlobalClasses[glyph] == OtLayout::MarkGlyph)
     return 0;
-  }
 
-  if (layout->glyphGlobalClasses[glyph] == OtLayout::MarkGlyph) {
-    return 0;
-  } else {
-    GlyphVis* pglyph = &layout->glyphs[glyphName->second];
+  auto* base = &layout->glyphs[name->second];
+  if (!parameters.isDefault()) base = layout->getAlternate(base->charcode, parameters);
+  // Match the integer advances written to hmtx.
+  return toInt(base->width);
+}
 
-    if (!parameters.isDefault()) {
-      pglyph = layout->getAlternate(pglyph->charcode, parameters);
-    }
-
-    // Use the same integer advances as the OpenType hmtx exporter.
-    return hbFont->em_scale_x(toInt(pglyph->width));
-  }
+static hb_position_t getGlyphHorizontalAdvance(hb_font_t* font, void* fontData, hb_codepoint_t glyph, const GlyphParameters& parameters, void*) {
+  return font->em_scale_x(unscaledAdvance(static_cast<OtLayout*>(fontData), glyph, parameters));
 }
 
 hb_position_t OtLayout::gethHorizontalAdvance(hb_font_t* hbFont, hb_codepoint_t glyph, GlyphParameters parameters, void* userData) {
@@ -451,6 +443,24 @@ hb_ot_get_glyph_h_advances(hb_font_t* font, void* font_data,
   }
 }
 
+namespace {
+struct PageMetrics {
+  // The instance ID includes all axes. Keep only the last width per glyph.
+  struct Advance {
+    std::uint32_t instance = UINT32_MAX;
+    hb_position_t width = 0;
+  };
+  std::vector<Advance> advances;
+  // Mark anchors may depend on the base as well as the subtable.
+  std::map<std::tuple<Subtable*, hb_codepoint_t, hb_codepoint_t, std::uint32_t>, Point> origins;
+};
+hb_user_data_key_t pageMetricsKey;
+
+PageMetrics* pageMetrics(hb_font_t* font) {
+  return static_cast<PageMetrics*>(hb_font_get_user_data(font, &pageMetricsKey));
+}
+}
+
 static void get_glyph_h_advances_custom(hb_font_t* font, void* font_data,
                                         unsigned count,
                                         const hb_codepoint_t* first_glyph,
@@ -460,35 +470,23 @@ static void get_glyph_h_advances_custom(hb_font_t* font, void* font_data,
                                         void* user_data) {
   OtLayout* layout = reinterpret_cast<OtLayout*>(font_data);
 
-  for (unsigned int i = 0; i < count; i++) {
-    GlyphParameters parameters;
-
-    // OT passes strided info records. Ordinary public advance calls may pass
-    // plain glyph IDs instead: never read beyond those IDs or assume pos stride.
-    if (glyph_stride == sizeof(hb_glyph_info_t))
-      parameters = layout->glyphParameters(*reinterpret_cast<const hb_glyph_info_t*>(first_glyph));
-
-    /*
-    unsigned int num_coords = 0;
-
-    const float* coords = hb_font_get_var_coords_design(font, &num_coords);
-    if (num_coords == 1)
-    {
-      parameters.scalex = coords[0] /  100; // *65536.f;
-      //std::cout << "coords[0]=" << coords[0] << ";";
-    }*/
-
-    *first_advance = getGlyphHorizontalAdvance(font, font_data, *first_glyph, parameters, user_data);
+  auto* page = pageMetrics(font);
+  for (unsigned int i = 0; i < count; ++i) {
+    // Public advance calls can also supply plain glyph IDs.
+    const auto glyph = *first_glyph;
+    const auto instance = glyph_stride == sizeof(hb_glyph_info_t)
+        ? reinterpret_cast<const hb_glyph_info_t*>(first_glyph)->instance_id : 0u;
+    auto* entry = page && glyph < page->advances.size() ? &page->advances[glyph] : nullptr;
+    if (entry && entry->instance == instance) {
+      *first_advance = font->em_scale_x(entry->width);
+    } else {
+      const auto width = unscaledAdvance(layout, glyph, layout->glyphParameters(glyph, instance));
+      if (entry) *entry = {instance, width};
+      *first_advance = font->em_scale_x(width);
+    }
     first_glyph = reinterpret_cast<const hb_codepoint_t*>(reinterpret_cast<const char*>(first_glyph) + glyph_stride);
     first_advance = reinterpret_cast<hb_position_t*>(reinterpret_cast<char*>(first_advance) + advance_stride);
   }
-}
-
-namespace {
-// The instance ID includes all axes. The subtable selects the mark class
-// and adjustments, and the virtual resolver can also depend on the base.
-using MarkOrigins = std::map<std::tuple<Subtable*, hb_codepoint_t, hb_codepoint_t, std::uint32_t>, Point>;
-hb_user_data_key_t markOriginsKey;
 }
 
 static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
@@ -549,16 +547,16 @@ static hb_bool_t get_cursive_anchor(hb_font_t* font, void* font_data,
     if (!isMark && context->type != hb_cursive_anchor_context_t::base) return false;
     const auto mark = context->glyph_id;
     const auto base = context->base_glyph_id;
-    auto* origins = isMark ? static_cast<MarkOrigins*>(hb_font_get_user_data(font, &markOriginsKey)) : nullptr;
+    auto* page = isMark ? pageMetrics(font) : nullptr;
     const auto key = std::tuple{subtable, mark, base, context->instance_id};
     std::optional<Point> anchor;
-    if (origins) {
-      if (auto it = origins->find(key); it != origins->end()) anchor = it->second;
+    if (page) {
+      if (auto it = page->origins.find(key); it != page->origins.end()) anchor = it->second;
     }
     if (!anchor) {
       const auto parameters = layout->glyphParameters(isMark ? mark : base, context->instance_id);
       anchor = isMark ? table->getMarkAnchor(mark, base, parameters) : table->getBaseAnchor(mark, base, parameters);
-      if (origins && anchor) origins->emplace(key, *anchor);
+      if (page && anchor) page->origins.emplace(key, *anchor);
     }
     *x = anchor ? anchor->x() : 0;
     *y = anchor ? anchor->y() : 0;
@@ -1528,12 +1526,14 @@ hb_font_t* OtLayout::createFont(double emScale, bool newFace, bool nativePositio
 
 hb_font_t* OtLayout::createPageFont(double scale, bool newFace, bool nativePositioning) {
   auto* font = createFont(scale, newFace, nativePositioning);
-  // Page shaping has a fixed design. A new page or an editor preview must
-  // resolve anchors again, even when it shares the same HarfBuzz face.
-  auto origins = std::make_unique<MarkOrigins>();
-  if (hb_font_set_user_data(font, &markOriginsKey, origins.get(),
-                            [](void* p) { delete static_cast<MarkOrigins*>(p); }, false))
-    origins.release();
+  // A new page or editor preview must resolve metrics again, even if
+  // the HarfBuzz face is shared with the previous page.
+  auto page = std::make_unique<PageMetrics>();
+  if (!useNormAxisValues && !glyphNamePerCode.empty())
+    page->advances.resize(glyphNamePerCode.rbegin()->first + 1u);
+  if (hb_font_set_user_data(font, &pageMetricsKey, page.get(),
+                            [](void* p) { delete static_cast<PageMetrics*>(p); }, false))
+    page.release();
   return font;
 }
 

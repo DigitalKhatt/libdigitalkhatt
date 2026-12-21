@@ -46,6 +46,8 @@ int main(int argc, char** argv) {
         read(resources / "mpost.mp") + read(resources / "vmf.mp") + read(project), project);
     digitalkhatt::project::ProjectGlyphSources::load(project).registerWith(font);
     OtLayout layout(&font, true, false);
+    // Use native coordinates for the font’s multi-axis substitutions.
+    layout.useNormAxisValues = false;
     layout.loadLookupFile((project.parent_path() / "features.fea").string());
     {
       feayy::FeaContext context(&layout);
@@ -101,6 +103,25 @@ int main(int argc, char** argv) {
       page.reset(layout.createPageFont(1, false, true));
       if (origin(0.375) != 13) throw std::runtime_error("A new page must see edited mark origins");
       group.markfunction = {};
+
+      // Native page fonts must distinguish trial joins from neutral advances.
+      const auto trialWidth = [&](double left) {
+        hb_glyph_info_t info{};
+        info.codepoint = layout.glyphCodePerName.at("behshape.init");
+        layout.setGlyphParameters(info, {.lefttatweel = left});
+        hb_position_t width;
+        hb_font_get_glyph_h_advances(page.get(), 1, &info.codepoint, sizeof(info), &width, sizeof(width));
+        return width;
+      };
+      const auto neutral = trialWidth(0);
+      const auto extended = trialWidth(1);
+      if (extended <= neutral || trialWidth(1) != extended || trialWidth(0) != neutral)
+        throw std::runtime_error("Trial advances must follow the current glyph instance");
+      auto& base = layout.glyphs.at("behshape.init");
+      base.width += 10;
+      page.reset(layout.createPageFont(1, false, true));
+      if (trialWidth(0) != neutral + 10) throw std::runtime_error("A new page must see edited advances");
+      base.width -= 10;
 
       // A calculated row can depend on the edited row without being dirty
       // itself, as in Old Madina's stretched fatha.

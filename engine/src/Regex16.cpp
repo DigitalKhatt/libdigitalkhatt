@@ -1,5 +1,4 @@
-#define PCRE2_CODE_UNIT_WIDTH 16
-#include <pcre2.h>
+#include "Pcre2Match.h"
 
 #include "digitalkhatt/core/Regex16.h"
 
@@ -60,13 +59,7 @@ struct Regex16Match::Impl {
       : re(regex), text(t), offset(matchOffset) {
     if (!re || !re->code) return;
     data = pcre2_match_data_create_from_pattern(re->code, nullptr);
-    int rc = pcre2_match(re->code,
-                         reinterpret_cast<PCRE2_SPTR16>(text.data()),
-                         text.size(),
-                         static_cast<PCRE2_SIZE>(offset),
-                         0,
-                         data,
-                         nullptr);
+    const int rc = matchUtf16(re->code, text, offset, data);
     ok = rc >= 0;
     matchCount = ok ? rc : 0;
   }
