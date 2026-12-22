@@ -50,5 +50,8 @@ class Catalog {
 
 // Comparison keys only. Always shape the original corpus string.
 std::string alignment(const digitalkhatt::TextString& text, const Line* art);
+// Proof only. Move a boundary by one corpus word if both lines then match.
+bool alignLineBreak(digitalkhatt::TextString& first, digitalkhatt::TextString& second,
+                    const Line* firstArt, const Line* secondArt);
 bool sameLexicalWord(const digitalkhatt::TextString& text, const Word& art);
 }  // namespace medina_artwork

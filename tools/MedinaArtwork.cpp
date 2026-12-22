@@ -191,6 +191,25 @@ std::string alignment(const TextString& text, const Line* art) {
   return left == right ? "word-boundary" : "line-text";
 }
 
+bool alignLineBreak(TextString& first, TextString& second, const Line* firstArt, const Line* secondArt) {
+  if (!firstArt || !secondArt || !firstArt->hasBaseline || !secondArt->hasBaseline) return false;
+  const size_t words = 1 + std::count(first.begin(), first.end(), u' ');
+  const size_t expected = firstArt->words.size();
+  if (words + 1 != expected && expected + 1 != words) return false;
+  if (alignment(first, firstArt) != "line-text" || alignment(second, secondArt) != "line-text") return false;
+
+  // Move only the separator. Keep the corpus spelling, marks and CGJs intact.
+  const TextString joined = first + u' ' + second;
+  const size_t split = words < expected ? joined.find(u' ', first.size() + 1) : first.rfind(u' ');
+  if (split == TextString::npos) return false;
+  auto left = joined.substr(0, split);
+  auto right = joined.substr(split + 1);
+  if (alignment(left, firstArt) != "base-words" || alignment(right, secondArt) != "base-words") return false;
+  first = std::move(left);
+  second = std::move(right);
+  return true;
+}
+
 bool sameLexicalWord(const TextString& text, const Word& art) {
   const auto key = wordKey(text);
   return !key.empty() && !(key.front() >= u'٠' && key.front() <= u'٩') && key == wordKey(art.text);

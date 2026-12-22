@@ -430,6 +430,27 @@ struct NaturalGlyphMetrics {
 };
 using NaturalGlyphs = std::map<std::tuple<int, int, int>, NaturalGlyphMetrics>;
 
+void recordNaturalGlyphs(OtLayout& layout, NaturalGlyphs& metrics, int page, int index, const LineLayoutInfo& line) {
+  for (const auto& positioned : line.glyphs) {
+    auto* glyph = layout.getGlyph(positioned);
+    const auto cls = layout.glyphGlobalClasses.find(positioned.codepoint);
+    if (glyph && (cls == layout.glyphGlobalClasses.end() || cls->second != OtLayout::MarkGlyph))
+      metrics.insert_or_assign({page, index, positioned.cluster}, NaturalGlyphMetrics{glyph->width, glyph->parameters.lefttatweel, glyph->parameters.righttatweel});
+  }
+}
+
+auto mostExtremeFirst(RankingMode mode, bool breakTiesByShortfall = false) {
+  return [mode, breakTiesByShortfall](const ExtremeLine& a, const ExtremeLine& b) {
+    auto score = [mode](const ExtremeLine& line) {
+      if (mode == RankingMode::Natural) return line.percentage;
+      return mode == RankingMode::Kashida ? line.kashida.width : line.terminal.width;
+    };
+    if (score(a) != score(b)) return score(a) > score(b);
+    if (breakTiesByShortfall && a.percentage != b.percentage) return a.percentage > b.percentage;
+    return std::tie(a.page, a.line) < std::tie(b.page, b.line);
+  };
+}
+
 struct Rankings {
   std::vector<ExtremeLine> underfulls;
   std::vector<ExtremeLine> overfulls;
@@ -485,14 +506,7 @@ Rankings rankNaturalWidths(OtLayout& layout,
       if (input[index].lineType != LineType::Line || input[index].width <= 0)
         continue;
       const double current = natural[index].renderedWidth();
-      if (naturalGlyphs) {
-        for (const auto& positioned : natural[index].glyphs) {
-          auto* glyph = layout.getGlyph(positioned);
-          const auto glyphClass = layout.glyphGlobalClasses.find(positioned.codepoint);
-          if (glyph && (glyphClass == layout.glyphGlobalClasses.end() || glyphClass->second != OtLayout::MarkGlyph))
-            naturalGlyphs->insert_or_assign({page, index, positioned.cluster}, NaturalGlyphMetrics{glyph->width, glyph->parameters.lefttatweel, glyph->parameters.righttatweel});
-        }
-      }
+      if (naturalGlyphs) recordNaturalGlyphs(layout, *naturalGlyphs, page, index, natural[index]);
       const int target = input[index].width;
       const double difference = static_cast<double>(current) - target;
       ExtremeLine line{page,
@@ -511,13 +525,8 @@ Rankings rankNaturalWidths(OtLayout& layout,
     if (page == firstPage || page == lastPage || page % 50 == 0)
       std::cout << "Measured natural widths through page " << page << '\n';
   }
-  auto mostExtremeFirst = [](const ExtremeLine& a, const ExtremeLine& b) {
-    if (a.percentage != b.percentage) return a.percentage > b.percentage;
-    if (a.page != b.page) return a.page < b.page;
-    return a.line < b.line;
-  };
-  std::sort(result.underfulls.begin(), result.underfulls.end(), mostExtremeFirst);
-  std::sort(result.overfulls.begin(), result.overfulls.end(), mostExtremeFirst);
+  for (auto* lines : {&result.underfulls, &result.overfulls})
+    std::ranges::sort(*lines, mostExtremeFirst(RankingMode::Natural));
   return result;
 }
 
@@ -1385,14 +1394,9 @@ void measureAppliedStretch(OtLayout& layout, ExtremeLine& record, const LineLayo
 }
 
 void rankAppliedStretch(OtLayout& layout, Rankings& rankings, const JustifiedPages& justified, const NaturalGlyphs& naturalGlyphs, RankingMode mode) {
-  const auto score = [mode](const ExtremeLine& line) { return mode == RankingMode::Kashida ? line.kashida.width : line.terminal.width; };
   for (auto* lines : {&rankings.underfulls, &rankings.overfulls}) {
     for (auto& line : *lines) measureAppliedStretch(layout, line, justified.at(line.page).at(line.pageLineIndex), naturalGlyphs);
-    std::sort(lines->begin(), lines->end(), [&](const auto& a, const auto& b) {
-      if (score(a) != score(b)) return score(a) > score(b);
-      if (a.page != b.page) return a.page < b.page;
-      return a.line < b.line;
-    });
+    std::ranges::sort(*lines, mostExtremeFirst(mode));
   }
 }
 
@@ -2134,6 +2138,23 @@ fs::path rankingPath(const fs::path& pdf, std::string_view suffix) {
   return pdf.parent_path() / (stem + std::string(suffix) + ".csv");
 }
 
+// The corpus can separate a rub sign from the preceding verse number.
+// Keep its advance in the shaped line but omit it from lexical ink boxes.
+std::vector<TextString> medinaWords(const TextString& text, size_t catalogCount, std::vector<int>& wordAt) {
+  auto words = splitWords(text);
+  const bool separateRub = words.size() > catalogCount;
+  wordAt.assign(text.size(), -1);
+  size_t start = 0;
+  int slot = 0;
+  for (const auto& word : words) {
+    start = text.find_first_not_of(u' ', start);
+    if (!separateRub || word != u"۞") std::fill_n(wordAt.begin() + start, word.size(), slot++);
+    start += word.size();
+  }
+  if (separateRub) std::erase(words, u"۞");
+  return words;
+}
+
 void testComparisonGeometry() {
   const auto require = [](bool condition) { if (!condition) throw std::runtime_error("Comparison geometry self-test failed"); };
   const auto defaults = comparisonGeometry({}, {}, {}, {});
@@ -2177,13 +2198,61 @@ void testComparisonGeometry() {
   require(medina_artwork::alignment(u"أم ٣", &art) == "line-text");
   require(medina_artwork::sameLexicalWord(corpusWord, art.words.front()));
   require(!medina_artwork::sameLexicalWord(u"۝٢", art.words.back()));
+  medina_artwork::Line next;
+  next.hasBaseline = true;
+  next.words = {{"next", "", u"مَا", 0, 1}};
+  TextString first = corpusWord, second = u"۝٢ مَا";
+  require(medina_artwork::alignLineBreak(first, second, &art, &next));
+  require(first == corpusWord + u" ۝٢" && second == u"مَا");
+  require(!medina_artwork::alignLineBreak(first, second, &art, &next));
+  first += u" مَا";
+  second = u"مَا";
+  next.words.push_back(next.words.front());
+  require(medina_artwork::alignLineBreak(first, second, &art, &next));
+  require(first == corpusWord + u" ۝٢" && second == u"مَا مَا");
+  first = corpusWord;
+  second = u"۝٢ مَا لَا";
+  require(!medina_artwork::alignLineBreak(first, second, &art, &next));
+  require(first == corpusWord && second == u"۝٢ مَا لَا");
+  std::vector<int> slots;
+  const TextString rubLine = u"۝٢ ۞ مَا";
+  const auto lexical = medinaWords(rubLine, 2, slots);
+  require(lexical.size() == 2 && lexical.back() == u"مَا" && slots[3] == -1 && slots[5] == 1);
+  require(medinaWords(rubLine, 3, slots).size() == 3 && slots[3] == 1 && slots[5] == 2);
+  const ExtremeLine shortLine{.page = 8, .percentage = 30, .kashida = {400}};
+  const ExtremeLine longJoin{.page = 3, .percentage = 10, .kashida = {600}};
+  const ExtremeLine tiedJoin{.page = 9, .percentage = 20, .kashida = {600}};
+  require(mostExtremeFirst(RankingMode::Natural)(shortLine, longJoin));
+  require(mostExtremeFirst(RankingMode::Kashida, true)(longJoin, shortLine));
+  require(mostExtremeFirst(RankingMode::Kashida, true)(tiedJoin, longJoin));
+  require(mostExtremeFirst(RankingMode::Kashida)(longJoin, tiedJoin));
   std::cout << "Comparison geometry and Medina artwork alignment passed\n";
 }
 
 struct MedinaComparison {
   int page, number;
   LineLayoutInfo natural, shaped;
+  std::string stretchLabel;
 };
+
+std::string medinaStretchLabel(OtLayout& layout, const ExtremeLine& line, const LineLayoutInfo& shaped,
+                               const TextString& text, RankingMode ranking) {
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(1) << "Natural shortfall " << line.percentage << "%";
+  if (ranking == RankingMode::Natural) return out.str();
+  const auto& peak = ranking == RankingMode::Kashida ? line.kashida : line.terminal;
+  if (peak.firstGlyph < 0) return out.str();
+  const auto cluster = shaped.glyphs.at(peak.firstGlyph).cluster;
+  const auto word = 1 + std::ranges::count(digitalkhatt::TextView(text).substr(0, cluster), u' ');
+  auto name = [&](int index) {
+    const auto& pos = shaped.glyphs.at(index);
+    return layout.glyphNamePerCode.at(layout.getGlyph(pos)->sourceGlyphCode.value_or(pos.codepoint));
+  };
+  out << (ranking == RankingMode::Kashida ? "     Largest kashida +" : "     Largest terminal +")
+      << peak.width << " FU     Word " << word << "     " << name(peak.firstGlyph);
+  if (peak.firstGlyph != peak.lastGlyph) out << " / " << name(peak.lastGlyph);
+  return out.str();
+}
 
 struct MedinaAxisUsage {
   size_t negative = 0, outside = 0;
@@ -2215,15 +2284,9 @@ void auditMedinaAxes(OtLayout& layout, const LineLayoutInfo& line, int page, int
 
 void writeMedinaWords(std::ostream& csv, OtLayout& layout, const LineLayoutInfo& shaped,
                       const TextString& text, const medina_artwork::Line& art, double unitsPerPixel) {
-  const auto words = splitWords(text);
+  std::vector<int> wordAt;
+  const auto words = medinaWords(text, art.words.size(), wordAt);
   if (words.size() != art.words.size()) return;
-  std::vector<int> wordAt(text.size(), -1);
-  int word = -1;
-  for (size_t i = 0; i < text.size(); ++i) {
-    if (text[i] == u' ') continue;
-    if (i == 0 || text[i - 1] == u' ') ++word;
-    wordAt[i] = word;
-  }
   struct WordInk {
     double left = std::numeric_limits<double>::infinity();
     double right = -std::numeric_limits<double>::infinity();
@@ -2330,13 +2393,18 @@ void writeMedinaProof(const fs::path& path, OtLayout& layout, const medina_artwo
       drawTargetGuides(context, right, y, r.shaped.desiredLineWidth, scale);
       drawOldMadinaLine(context, layout, line, right, y, scale, sx);
     };
-    label(560, "New Madinah     Page " + std::to_string(r.page) + "   Line " + std::to_string(r.number), 18);
-    label(539, settings, 11);
+    label(569, "New Madinah     Page " + std::to_string(r.page) + "   Line " + std::to_string(r.number), 18);
+    label(550, settings, 10);
     std::ostringstream metrics;
     metrics << "Natural " << r.natural.currentLineWidth << " FU     Before fitting " << r.shaped.currentLineWidth
             << " FU     Target " << r.shaped.desiredLineWidth << " FU     Horizontal scale "
             << std::fixed << std::setprecision(2) << r.shaped.xscale * 100 << '%';
-    label(521, metrics.str(), 10);
+    if (!r.stretchLabel.empty()) {
+      const auto& art = *catalog.line(r.page, r.number);
+      metrics << "     Artwork span " << std::setprecision(0) << (art.right - art.left) * catalog.scale(r.page).x << " FU";
+      label(518, r.stretchLabel, 10);
+    }
+    label(534, metrics.str(), 10);
     row(449, "Natural", r.natural, 1);
     row(334, "Before page fitting", r.shaped, 1);
     row(219, "Final layout", r.shaped, r.shaped.xscale);
@@ -2354,6 +2422,8 @@ int compareMedinaV4(int argc, char** argv) {
   fs::path database{DIGITALKHATT_QURAN_DATABASE}, resources{DIGITALKHATT_METAFONT_RESOURCES};
   fs::path catalogFile, project, features, pdf;
   int count = 8, first = 1, last = 604;
+  int looseCount = 0;
+  RankingMode ranking = RankingMode::Natural;
   JustOption options{JustType::DeclPolicy, JustStyle::XScale, ShrinkType::Standard};
   bool auditAxes = false;
   bool verifyFit = false;
@@ -2390,8 +2460,12 @@ int compareMedinaV4(int argc, char** argv) {
       options.justStyle = digitalkhatt::parseStyle(settingName("xscale"));
     else if (arg == "--shrink")
       options.shrinkType = digitalkhatt::parseShrink(settingName("standard"));
-    else if (arg == "--count")
+    else if (arg == "--count" || arg == "--tight-count")
       count = parseGeometryValue(value(), arg, 0);
+    else if (arg == "--loose-count")
+      looseCount = parseGeometryValue(value(), arg, 0);
+    else if (arg == "--sort-by")
+      ranking = parseRankingMode(value());
     else if (arg == "--pages") {
       const auto range = value();
       const auto dash = range.find('-');
@@ -2406,7 +2480,9 @@ int compareMedinaV4(int argc, char** argv) {
                    "  (default decl-policy)\n"
                    "  --page-fitting XScale|None     (default XScale)\n"
                    "  --shrink Standard|None         (default Standard, None leaves fitting to the page style)\n"
-                   "  --count N   Proof lines ranked by remaining overflow before page fitting (default 8)\n"
+                   "  --count N, --tight-count N   Tight lines by overflow before page fitting (default 8)\n"
+                   "  --loose-count N   Include N naturally underfull lines first (default 0)\n"
+                   "  --sort-by natural|kashida|terminal   Loose lines by shortfall percentage (default) or largest added advance\n"
                    "  --pages A[-B]  --database FILE  --resources DIR  --features FILE\n"
                    "  --audit-axes  --verify-fit\n";
       return 0;
@@ -2417,6 +2493,8 @@ int compareMedinaV4(int argc, char** argv) {
   }
   if (catalogFile.empty() || project.empty() || pdf.extension() != ".pdf" || first > last || last > 604)
     throw std::runtime_error("madina-v4 requires --catalog FILE, --output FILE.pdf, a font project and a valid page range");
+  if (ranking != RankingMode::Natural && (!looseCount || options.justType == JustType::None))
+    throw std::runtime_error("Ranking applied stretch requires --loose-count and an active justifier");
   std::string settings = "Justifier " + digitalkhatt::justifierName(options.justType) + "     Page fitting " +
                          std::string(pageFittingName(options.justStyle)) + "     Shrink " + digitalkhatt::shrinkName(options.shrinkType);
   if (options.justType == JustType::None && options.shrinkType == ShrinkType::Standard) settings += " (inactive)";
@@ -2431,7 +2509,9 @@ int compareMedinaV4(int argc, char** argv) {
   TemporaryDirectory staging(pdf.parent_path());
   std::ofstream csv(staging.path() / csvPath.filename());
   if (!csv) throw std::runtime_error("Cannot create " + csvPath.string());
-  csv << "page,line,centered,target_fu,natural_fu,standard_unscaled_fu,rendered_fu,xscale,unscaled_minus_target_fu,artwork_alignment\n";
+  csv << "page,line,centered,target_fu,natural_fu,standard_unscaled_fu,rendered_fu,xscale,unscaled_minus_target_fu,artwork_alignment";
+  if (looseCount) csv << ",artwork_span_fu";
+  csv << ",line_break_adjusted\n";
   const auto wordsPath = rankingPath(pdf, "-words");
   std::ofstream wordCsv(staging.path() / wordsPath.filename());
   if (!wordCsv) throw std::runtime_error("Cannot create " + wordsPath.string());
@@ -2453,11 +2533,23 @@ int compareMedinaV4(int argc, char** argv) {
   const int unit = 1 << OtLayout::SCALEBY;
   const int target = OtLayout::TextWidth * unit;
   std::vector<MedinaComparison> proofs;
+  std::vector<ExtremeLine> loose;
+  // Retain outlines only for the top N loose lines, even for whole-corpus proofs.
+  auto firstLoose = mostExtremeFirst(ranking, true);
+  std::map<ExtremeLine, MedinaComparison, decltype(firstLoose)> selected(firstLoose);
   std::map<std::string, MedinaAxisUsage> axisUsage;
   size_t naturalTight = 0, compressed = 0, measured = 0;
   size_t outside = 0, transformed = 0, widthFailures = 0;
   for (int p = first; p <= last; ++p) {
-    const auto text = digitalkhatt::splitMushafLines(pages[p - 1]);
+    auto text = digitalkhatt::splitMushafLines(pages[p - 1]);
+    std::vector<bool> adjusted(text.size());
+    for (size_t i = 1; i < text.size(); ++i) {
+      const int line = static_cast<int>(i);
+      if (medina_artwork::alignLineBreak(text[i - 1], text[i], catalog.line(p, line), catalog.line(p, line + 1))) {
+        adjusted[i - 1] = adjusted[i] = true;
+        std::cout << "Artwork line break on page " << p << " between lines " << line << " and " << line + 1 << '\n';
+      }
+    }
     const auto inputs = digitalkhatt::mushafLineInputs(text, p, target, layoutName);
     layout.applyJustification = false;
     auto natural = layout.justifyPage(unit, target, inputs, p == first, true, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
@@ -2477,7 +2569,12 @@ int compareMedinaV4(int argc, char** argv) {
       const double unscaled = s.currentLineWidth * s.fontSize;
       csv << p << ',' << number << ',' << centered << ',' << inputs[i].width / unit << ',' << n.renderedWidth() / unit
           << ',' << unscaled / unit << ',' << std::setprecision(12) << s.renderedWidth() / unit << ',' << s.xscale
-          << ',' << (unscaled - inputs[i].width) / unit << ',' << alignment << '\n';
+          << ',' << (unscaled - inputs[i].width) / unit << ',' << alignment;
+      if (looseCount) {
+        csv << ',';
+        if (p > 2 && alignment == "base-words") csv << (art->right - art->left) * catalog.scale(p).x;
+      }
+      csv << ',' << adjusted[i] << '\n';
       ++measured;
       const bool tight = n.renderedWidth() > inputs[i].width;
       naturalTight += tight;
@@ -2491,9 +2588,29 @@ int compareMedinaV4(int argc, char** argv) {
       }
       if (!centered && alignment == "base-words") {
         const bool overfull = unscaled > inputs[i].width;
-        if (overfull || (verifyFit && tight))
+        const bool underfull = looseCount && p > 2 && n.renderedWidth() < inputs[i].width;
+        if (underfull || (overfull && (count || !looseCount)) || (verifyFit && tight))
           writeMedinaWords(wordCsv, layout, s, inputs[i].text, *art, catalog.scale(p).x);
-        if (count && (overfull || tight))
+        if (underfull) {
+          const double width = n.renderedWidth() / unit;
+          const int desired = inputs[i].width / unit;
+          ExtremeLine line{p, number, static_cast<int>(i), width, desired, width - desired, 100 * (desired - width) / desired};
+          if (ranking != RankingMode::Natural) {
+            NaturalGlyphs metrics;
+            recordNaturalGlyphs(layout, metrics, p, line.pageLineIndex, n);
+            measureAppliedStretch(layout, line, s, metrics);
+            // Compare at CSV precision so floating-point noise cannot break
+            // a tie between nominally identical extensions.
+            for (auto* peak : {&line.kashida, &line.terminal})
+              peak->width = std::round(peak->width * 10000) / 10000;
+          }
+          loose.push_back(line);
+          if (selected.size() < static_cast<size_t>(looseCount) || firstLoose(line, selected.rbegin()->first)) {
+            auto label = medinaStretchLabel(layout, line, s, inputs[i].text, ranking);
+            selected.emplace(line, MedinaComparison{p, number, std::move(natural[i]), std::move(shaped[i]), std::move(label)});
+            if (selected.size() > static_cast<size_t>(looseCount)) selected.erase(std::prev(selected.end()));
+          }
+        } else if (count && (overfull || tight))
           proofs.push_back({p, number, std::move(natural[i]), std::move(shaped[i])});
       }
     }
@@ -2544,6 +2661,16 @@ int compareMedinaV4(int argc, char** argv) {
     return std::pair{std::max(1.0, ratio), line.natural.currentLineWidth};
   });
   if (proofs.size() > static_cast<size_t>(count)) proofs.resize(count);
+  if (looseCount) {
+    const auto path = rankingPath(pdf, "-underfull");
+    std::ranges::sort(loose, firstLoose);
+    writeRankingCsv(staging.path() / path.filename(), loose, ranking);
+    fs::rename(staging.path() / path.filename(), path);
+    std::cout << "Loose ranking " << path << " (" << loose.size() << " eligible lines)\n";
+    proofs.insert(proofs.begin(), selected.size(), MedinaComparison{});
+    auto dest = proofs.begin();
+    for (auto& [line, proof] : selected) *dest++ = std::move(proof);
+  }
   if (!proofs.empty()) {
     const auto stagedPdf = staging.path() / pdf.filename();
     writeMedinaProof(stagedPdf, layout, catalog, proofs, target, settings);

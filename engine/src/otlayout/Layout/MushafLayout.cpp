@@ -40,6 +40,35 @@ const std::map<int, double> madinaLineWidths = {
 };
 
 
+// Centered ayah lines in qpc_v4_layout after the two shared opening pages.
+// 1441 ink span (including verse ornaments) / median full-line ink span on
+// the same page, rounded to the nearest thousandth of the text width.
+const std::map<int, double> madinaV4LineWidths = {
+    {255 * 15 + 2, 0.787},
+    {528 * 15 + 9, 0.515},
+    {534 * 15 + 6, 0.745},
+    {545 * 15 + 6, 0.747},
+    {586 * 15 + 1, 0.879},
+    {593 * 15 + 2, 0.825},
+    {594 * 15 + 5, 0.708},
+    {600 * 15 + 10, 0.709},
+    {602 * 15 + 5, 0.614},
+    {602 * 15 + 11, 0.848},
+    {602 * 15 + 15, 0.518},
+    {603 * 15 + 10, 0.659},
+    {603 * 15 + 15, 0.622},
+    {604 * 15 + 4, 0.551},
+    {604 * 15 + 9, 0.551},
+    {604 * 15 + 14, 0.680},
+    {604 * 15 + 15, 0.499},
+};
+
+const std::map<int, double>& lineWidths(std::string_view layoutName, int pageNumber) {
+  if (layoutName == "qpc_v2_layout") return madinaLineWidths;
+  if (layoutName == "qpc_v4_layout" && pageNumber > 2) return madinaV4LineWidths;
+  return oldMadinaLineWidths;
+}
+
 void replaceText(TextString& text, TextView from, TextView to) {
   for (size_t p = 0; (p = text.find(from, p)) != TextString::npos; p += to.size()) text.replace(p, from.size(), to);
 }
@@ -110,7 +139,7 @@ std::vector<TextString> splitMushafLines(TextView text) {
 std::vector<LineToJustify> mushafLineInputs(const std::vector<TextString>& text,
     int pageNumber, int pageWidth, std::string_view layoutName, LineJustification justification) {
   static const Regex16 header(u"^(سُورَةُ .*|بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ( ۝١)?|بِّسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ)$");
-  const auto& widths = layoutName == "qpc_v2_layout" ? madinaLineWidths : oldMadinaLineWidths;
+  const auto& widths = lineWidths(layoutName, pageNumber);
   std::vector<LineToJustify> result;
   for (size_t i = 0; i < text.size(); ++i) {
     LineToJustify line{text[i], pageWidth, justification, LineType::Line, false};
