@@ -706,6 +706,27 @@ int main() {
                        (remaining < 200 ? backend.committed.empty() : backend.read(1, 1) == 2 && state.recordsByWord[1].contains("ArbitraryRecordName")),
                    "only a fitting attempt commits dependent writes and the word record");
     }
+    for (const bool hardStop : {false, true}) {
+      auto fine = source;
+      if (!hardStop) {
+        fine.actions.front().overflow = "continue";
+        fine.actions.front().minimumRemaining = 200;
+      }
+      auto& phases = fine.stages.front().phases;
+      phases.push_back({"ArbitrarySelectionName", 1});
+      phases.push_back({.selection = "ArbitrarySelectionName", .levels = 1, .resumeMinimum = 15});
+      const auto configured = compileJustificationCatalog(fine);
+      for (int remaining : {14, 15, 199}) {
+        std::vector<int> visited;
+        const bool stopped = DeclPolicyJustifier(configured).apply(2, words, [&](const auto& site) {
+          visited.push_back(site.wordIndex);
+          return visited.size() == 1 ? FixedSlotActionResult::Overflow : FixedSlotActionResult::Positive;
+        }, {}, [&] { return remaining; });
+        const bool resume = !hardStop && remaining >= 15;
+        ok &= expect(stopped == !resume && visited == (resume ? std::vector<int>{0, 0, 1} : std::vector<int>{0}),
+                     "only an eligible fine phase resumes after a conditional cutoff");
+      }
+    }
     for (const bool skip : {false, true}) {
       auto plain = source;
       plain.actions.front().overflow = skip ? "continue" : "stop";
@@ -718,7 +739,7 @@ int main() {
       ok &= expect(halted == !skip && visited == (skip ? std::vector<int>{0, 1} : std::vector<int>{0}),
                    "overflow works independently of feature ranges");
     }
-    for (int invalid = 0; invalid < 7; ++invalid) {
+    for (int invalid = 0; invalid < 8; ++invalid) {
       auto bad = ranged;
       auto& opportunity = bad.opportunities.front();
       auto& bounds = opportunity.ranges.front().bounds;
@@ -729,6 +750,7 @@ int main() {
       if (invalid == 4) opportunity.overflow = "stop";
       if (invalid == 5) opportunity.overflow = "unknown";
       if (invalid == 6) bad.stages.front().phases.front().allocator = "candidate_pool";
+      if (invalid == 7) bad.stages.front().phases.front().resumeMinimum = -1;
       bool rejected = false;
       try { (void)compileJustificationCatalog(bad); } catch (const std::invalid_argument&) { rejected = true; }
       ok &= expect(rejected, "reject invalid feature ranges, continuation limits and allocators");

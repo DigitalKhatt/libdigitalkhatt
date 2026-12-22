@@ -259,6 +259,7 @@ struct PolicyPhase {
   double longerSubword = 0;
   double centralConnection = 0;
   double wordPosition = 0;
+  double resumeMinimum = 0;  // Positive values can resume fixed steps after a continuation cutoff.
   bool operator==(const PolicyPhase&) const = default;
 };
 

@@ -223,6 +223,7 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
   // Excluding a used site must not move a greedy match to a different pair.
   // Selection and action guards are checked on every attempt in runOpportunity.
   const bool preselect = usesSourceSlots(widthMode);
+  enum class PhaseResult { Complete, Cutoff, Stop };
   const auto runFixedPhase = [&](const PolicyPhase& phase) {
     if (phase.selection >= catalog_.selections.size()) {
       throw std::runtime_error("compiled justification phase is invalid");
@@ -243,10 +244,10 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
           if (!action) break;
           const auto result = runOpportunity(selection, wordIndex, *opportunity, *action);
           if (result == FixedSlotActionResult::Overflow) {
-            if (!action->continueMinimum) return true;
+            if (!action->continueMinimum) return PhaseResult::Stop;
             if (*action->continueMinimum > 0) {
               if (!remainingWidth) throw std::logic_error("conditional overflow requires remaining line width");
-              if (remainingWidth() < *action->continueMinimum) return true;
+              if (remainingWidth() < *action->continueMinimum) return PhaseResult::Cutoff;
             }
             break;
           }
@@ -255,17 +256,23 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
         }
       }
     }
-    return false;
+    return PhaseResult::Complete;
   };
 
+  auto result = PhaseResult::Complete;
   for (const auto& phase : phases) {
     if (phase.allocator != PolicyPhase::Allocator::FixedSteps) throw std::runtime_error("candidate_pool phases require the line-wide candidate planner");
-    if (runFixedPhase(phase)) {
-      state.stopped = true;
-      return true;
-    }
+    // A cutoff skips ordinary phases. A smaller step can still fit, using
+    // the same recognition and accepted word records. Explicit stop wins.
+    if (phase.resumeMinimum > 0) {
+      if (!remainingWidth) throw std::logic_error("resume_minimum requires remaining line width");
+      if (remainingWidth() < phase.resumeMinimum) continue;
+    } else if (result == PhaseResult::Cutoff) continue;
+    result = runFixedPhase(phase);
+    if (result == PhaseResult::Stop) break;
   }
-  return false;
+  state.stopped = result != PhaseResult::Complete;
+  return state.stopped;
 }
 
 void DeclPolicyJustifier::collectStageCandidates(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, std::span<const PolicyPhase> phases, const DeclPolicyExecutionState& state, const FixedSlotCandidateCallback& collectCandidate) const {

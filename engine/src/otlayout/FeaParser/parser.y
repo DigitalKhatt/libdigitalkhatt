@@ -1530,6 +1530,7 @@ justdfa_phase_options
 		} else if ($property == "longer_subword") $$.longerSubword = $value;
 		else if ($property == "central_connection") $$.centralConnection = $value;
 		else if ($property == "word_position") $$.wordPosition = $value;
+		else if ($property == "resume_minimum") $$.resumeMinimum = $value;
 		else {
 			error(yyla.location, "Unknown justification phase option '" + $property + "'");
 			YYERROR;

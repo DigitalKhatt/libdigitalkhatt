@@ -992,6 +992,15 @@ attempt or shorten the range. Use an action guard such as
 `forbid underfull() < 730;` to skip an attempt up front. Pool allocators
 have their own fitting rules and reject feature ranges and overflow continuation.
 
+For a finer step at the end of the same stage, use
+`phase FineBody 1 fixed_steps resume_minimum 15;`. After a conditional
+continuation cutoff the engine skips ordinary phases until it reaches a
+resume phase whose minimum fits. The minimum also gates entry when there
+was no cutoff. The phase reuses the same recognition and word records,
+and each action still has to fit the remaining width. Ordinary phases
+following a successful resume run normally. Zero disables resumption.
+An explicit or default `overflow stop;` ends stretching unconditionally.
+
 ### Scored candidate pools
 
 Supported phase allocators are `fixed_steps` and `candidate_pool`, both with

@@ -1054,7 +1054,9 @@ CompiledJustificationCatalog compileJustificationCatalog(
       const auto validLimit = [](int value) { return value >= 0 && value <= std::numeric_limits<std::uint16_t>::max(); };
       if (!validLimit(phase.limit) || !validLimit(phase.perWord) || !validLimit(phase.perSubword)) throw std::invalid_argument("invalid candidate limit in phase " + phase.selection);
       if (allocator != PolicyPhase::Allocator::CandidatePool && (phase.weight != 1 || phase.limit != 0 || phase.perWord != 0 || phase.perSubword != 0 || phase.longerSubword != 0 || phase.centralConnection != 0 || phase.wordPosition != 0)) throw std::invalid_argument("candidate options require candidate_pool in phase " + phase.selection);
-      compiled.push_back({selection->second, static_cast<std::uint8_t>(phase.levels), allocator, phase.weight, static_cast<std::uint16_t>(phase.limit), static_cast<std::uint16_t>(phase.perWord), static_cast<std::uint16_t>(phase.perSubword), phase.longerSubword, phase.centralConnection, phase.wordPosition});
+      if (!std::isfinite(phase.resumeMinimum) || phase.resumeMinimum < 0 || (phase.resumeMinimum && allocator != PolicyPhase::Allocator::FixedSteps))
+        throw std::invalid_argument("resume_minimum requires a nonnegative width and fixed_steps in phase " + phase.selection);
+      compiled.push_back({selection->second, static_cast<std::uint8_t>(phase.levels), allocator, phase.weight, static_cast<std::uint16_t>(phase.limit), static_cast<std::uint16_t>(phase.perWord), static_cast<std::uint16_t>(phase.perSubword), phase.longerSubword, phase.centralConnection, phase.wordPosition, phase.resumeMinimum});
     }
     if (std::any_of(compiled.begin(), compiled.end(), [&](const auto& phase) { return phase.allocator != compiled.front().allocator; })) throw std::invalid_argument("allocation modes require a dedicated stage " + policyName);
     if (compiled.front().allocator == PolicyPhase::Allocator::BaselinePool) {
