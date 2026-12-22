@@ -11,9 +11,8 @@ inline constexpr unsigned kDefaultProportionalParameterQuantization = 16;
 // Parser-facing representation of table(justdfa). It deliberately contains
 // names rather than runtime enums so the feature parser stays independent of a
 // particular font catalog.  A font adapter validates and compiles these names.
-// A fact is the conjunction of the discriminators that are present.  Every one
-// of them is optional, but a fact with none would match every glyph and is
-// rejected when the catalog is compiled.
+// Each branch of a fact is a nonempty conjunction of discriminators.
+// The first branch and any alternatives all set the same fact bit.
 struct DfaFactSource {
   std::string name;
   // Glyph form: init/medi/fina/isol plus the derived joins_right/joins_left/
@@ -30,12 +29,14 @@ struct DfaFactSource {
   int glyphSetRef = -1;
   // Sorted glyph names the set expanded to.  Empty means no glyph constraint.
   std::vector<std::string> glyphNames;
+  std::vector<DfaFactSource> alternatives;
   bool operator==(const DfaFactSource&) const = default;
 };
 
 struct DfaRuleSource {
   std::string name;
   std::vector<std::string> pattern;
+  std::vector<std::vector<std::string>> alternatives;
   bool operator==(const DfaRuleSource&) const = default;
 };
 
@@ -220,6 +221,8 @@ struct DfaOpportunitySource {
   std::vector<DfaExprSource> arguments;
   std::string overflow;
   std::optional<double> minimumRemaining;
+  // Each additional match supplies either a pattern name or inline slots.
+  std::vector<DfaPatternSource> alternatives;
   bool operator==(const DfaOpportunitySource&) const = default;
 };
 

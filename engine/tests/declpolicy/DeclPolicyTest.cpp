@@ -385,6 +385,54 @@ int main() {
     authored.opportunities = {{.name = "ArbitraryRuleName", .pattern = {{.fact = "CustomTerminal"}}, .action = "IncrementAlternate"}};
     const auto named = compileJustificationCatalog(authored);
     ok &= expect(named.rules == compiled.rules && named.actions == compiled.actions, "named opportunities lower to the same DFA and action dispatch");
+    {
+      auto choices = authored;
+      choices.facts[0].alternatives = {
+          {.sourceCharacters = {u'ت'}, .position = "first", .glyphSetRef = 0},
+          {.form = "medi", .sourceCharacters = {u'ل'}}};
+      choices.patterns = {{.name = "SameTerminal", .slots = {{.fact = "CustomTerminal"}}}};
+      choices.opportunities[0].alternatives = {
+          {.name = "SameTerminal"},
+          {.slots = {{.inlineFact = DfaFactSource{.form = "isol"}}}},
+          {.slots = {{.inlineFact = DfaFactSource{.form = "fina"}}}}};
+      auto catalog = compileJustificationCatalog(choices);
+      resolveJustificationGlyphSets(catalog, [](int) { return std::vector<std::string>{"behshape.init"}; });
+      const auto checkFact = [&](GlyphFactInput glyph, bool expected) {
+        const auto bits = glyphFacts(glyph, catalog);
+        ok &= expect(bits == glyphFacts(glyph, catalog.facts) && bool(bits & 1) == expected,
+                     "each fact branch checks its own glyph set, character and context");
+      };
+      checkFact({"behshape.fina", u'ب'}, true);
+      checkFact({"behshape.init", u'ت', true}, true);
+      checkFact({"lam.medi", u'ل'}, true);
+      checkFact({"behshape.init", u'ب', true}, false);
+      checkFact({"behshape.init", u'ت', false}, false);
+      checkFact({"other.init", u'ت', true}, false);
+      const std::array<std::uint64_t, 3> input{1, 2, 5};
+      ok &= expect(catalog.actions.size() == 1 && catalog.facts.size() == 3 &&
+                       catalog.dfa->match(input) == std::vector<FixedSlotMatch>{{1, 0, 0}, {1, 1, 1}, {1, 2, 2}},
+                   "named and inline alternatives share one rule and overlapping branches match once");
+      auto pairs = authored;
+      pairs.facts.push_back({.name = "Other", .form = "medi"});
+      pairs.opportunities[0].pattern = {{.fact = "CustomTerminal"}, {.fact = "Other"}};
+      pairs.opportunities[0].alternatives = {
+          {.slots = {{.fact = "Other"}, {.fact = "CustomTerminal"}}}};
+      const auto paired = compileJustificationCatalog(pairs);
+      const std::array<std::uint64_t, 5> sequence{1, 1, 2, 2, 1};
+      ok &= expect(paired.dfa->match(sequence) == std::vector<FixedSlotMatch>{{1, 1, 2}, {1, 3, 4}},
+                   "alternation preserves the pairs AB and BA without admitting AA or BB");
+      for (int invalid = 0; invalid < 5; ++invalid) {
+        auto bad = choices;
+        if (invalid == 0) bad.facts[0].alternatives.push_back({});
+        if (invalid == 1) bad.facts[0].alternatives[0].position = "typo";
+        if (invalid == 2) bad.opportunities[0].alternatives.push_back({});
+        if (invalid == 3) bad.opportunities[0].alternatives[0].name = "Missing";
+        if (invalid == 4) bad.opportunities[0].alternatives[1].slots = {{.fact = "Missing"}};
+        bool rejected = false;
+        try { (void)compileJustificationCatalog(bad); } catch (const std::invalid_argument&) { rejected = true; }
+        ok &= expect(rejected, "invalid branches fail even when the first branch is valid");
+      }
+    }
     authored.opportunities[0].pattern = {{.inlineFact = DfaFactSource{.form = "terminal", .sourceCharacters = {u'ب'}}}};
     const auto inlineFact = compileJustificationCatalog(authored);
     ok &= expect(inlineFact.facts == named.facts && inlineFact.rules == named.rules, "an inline fact identical to a named fact reuses its bit");

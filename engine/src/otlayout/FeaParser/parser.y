@@ -105,8 +105,9 @@
 %type <ValueRecordExtended> valuerecordextended;
 %type <std::vector<int>> character_list;
 %type <std::vector<std::string>> identifier_list;
-%type <digitalkhatt::justify::DfaFactSource> justdfa_fact justdfa_fact_body;
+%type <digitalkhatt::justify::DfaFactSource> justdfa_fact justdfa_fact_body justdfa_fact_options justdfa_fact_definition;
 %type <digitalkhatt::justify::DfaOpportunitySource> justdfa_opportunity justdfa_opportunity_match justdfa_opportunity_body;
+%type <digitalkhatt::justify::DfaPatternSource> justdfa_match_option;
 %type <digitalkhatt::justify::DfaNamedRangeSource> justdfa_named_range;
 %type <std::vector<std::string>> justdfa_action_parameters;
 %type <std::vector<digitalkhatt::justify::DfaExprSource>> justdfa_call_arguments;
@@ -889,11 +890,26 @@ justdfa_facts
 	;
 
 justdfa_fact
-	: FACT identifier[name] justdfa_fact_body[body] ';'
+	: FACT identifier[name] justdfa_fact_definition[body]
 	  {
 		$$ = std::move($body);
 		$$.name = $name;
 	  }
+	;
+
+justdfa_fact_definition
+	: justdfa_fact_options ';' { $$ = std::move($1); }
+	| '{' justdfa_fact_options ';' '}' { $$ = std::move($2); }
+	;
+
+justdfa_or
+	: OR | '|'
+	;
+
+justdfa_fact_options
+	: justdfa_fact_body { $$ = std::move($1); }
+	| justdfa_fact_options justdfa_or justdfa_fact_body
+	  { $$ = std::move($1); $$.alternatives.push_back(std::move($3)); }
 	;
 
 /* Keyword-tagged discriminators, each optional and ANDed together.  Spelled
@@ -979,8 +995,14 @@ justdfa_overflow
 	;
 
 justdfa_opportunity
-	: OPPORTUNITY identifier[name] '{' justdfa_opportunity_match[match] justdfa_opportunity_body[body] '}'
-	  { $$ = std::move($body); $$.name = $name; $$.pattern = std::move($match.pattern); $$.patternName = std::move($match.patternName); }
+	: OPPORTUNITY identifier[name] '{' MATCH justdfa_opportunity_match[match] ';' justdfa_opportunity_body[body] '}'
+	  {
+		$$ = std::move($body);
+		$$.name = $name;
+		$$.pattern = std::move($match.pattern);
+		$$.patternName = std::move($match.patternName);
+		$$.alternatives = std::move($match.alternatives);
+	  }
 	;
 
 justdfa_opportunity_body
@@ -1035,8 +1057,14 @@ justdfa_call_arguments
 	;
 
 justdfa_opportunity_match
-	: MATCH '[' justdfa_match_slots[slots] ']' ';' { $$ = {.pattern = std::move($slots)}; }
-	| MATCH identifier[name] ';' { $$ = {.patternName = $name}; }
+	: justdfa_match_option { $$ = {.pattern = std::move($1.slots), .patternName = std::move($1.name)}; }
+	| justdfa_opportunity_match justdfa_or justdfa_match_option
+	  { $$ = std::move($1); $$.alternatives.push_back(std::move($3)); }
+	;
+
+justdfa_match_option
+	: '[' justdfa_match_slots[slots] ']' { $$ = {.slots = std::move($slots)}; }
+	| identifier[name] { $$ = {.name = std::move($name)}; }
 	;
 
 justdfa_patterns
@@ -1055,9 +1083,9 @@ justdfa_pattern
 
 justdfa_match_slots
 	: identifier { $$ = {{.fact = $1}}; }
-	| '{' justdfa_fact_body[fact] '}' { $$ = {{.inlineFact = std::move($fact)}}; }
+	| '{' justdfa_fact_options[fact] '}' { $$ = {{.inlineFact = std::move($fact)}}; }
 	| justdfa_match_slots identifier { $$ = std::move($1); $$.push_back({.fact = $2}); }
-	| justdfa_match_slots '{' justdfa_fact_body[fact] '}' { $$ = std::move($1); $$.push_back({.inlineFact = std::move($fact)}); }
+	| justdfa_match_slots '{' justdfa_fact_options[fact] '}' { $$ = std::move($1); $$.push_back({.inlineFact = std::move($fact)}); }
 	;
 
 identifier_list

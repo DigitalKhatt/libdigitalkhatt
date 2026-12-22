@@ -221,12 +221,21 @@ bool contextMatches(const DfaFactSource& fact, unsigned context) {
          positionMatches(fact.position, context & 16, context & 32);
 }
 
-void validateFactDefinition(const DfaFactSource& fact, const std::string& label) {
+void validateFactBranch(const DfaFactSource& fact, const std::string& label) {
   (void)formMatches(fact.form, false, false, false, true);
   (void)positionMatches(fact.position, false, false);
   if (fact.form.empty() && fact.position.empty() && fact.sourceCharacters.empty() && fact.glyphSetRef < 0) throw std::invalid_argument("justification fact " + label + " constrains nothing and would match every glyph");
   for (const auto character : fact.sourceCharacters) {
     if (character < 0 || character > 0xffff) throw std::invalid_argument("invalid source character in justification fact " + label);
+  }
+}
+
+void validateFactDefinition(const DfaFactSource& fact, const std::string& label) {
+  validateFactBranch(fact, label);
+  for (const auto& branch : fact.alternatives) {
+    if (!branch.name.empty() || !branch.alternatives.empty())
+      throw std::invalid_argument("expected an anonymous conjunction in fact " + label);
+    validateFactBranch(branch, label);
   }
 }
 
@@ -333,25 +342,23 @@ CandidateWidthMode candidateWidthMode(std::string_view name) {
 
 }  // namespace
 
-class CompiledGlyphFacts {
+namespace {
+
+// Keep each conjunction intact. Combining individual discriminator masks
+// across branches would also accept the character of one with the form of another.
+class FactIndex {
  public:
-  explicit CompiledGlyphFacts(std::span<const DfaFactSource> facts) {
-    if (facts.size() > 64)
-      throw std::invalid_argument("a declarative-policy catalog cannot contain more than 64 facts");
-    for (std::size_t index = 0; index < facts.size(); ++index) {
-      const auto bit = std::uint64_t{1} << index;
-      const auto& fact = facts[index];
-      for (unsigned context = 0; context < byContext_.size(); ++context)
-        if (contextMatches(fact, context)) byContext_[context] |= bit;
-      if (!fact.sourceCharacters.empty()) characterConstraints_ |= bit;
-      for (auto character : fact.sourceCharacters) byCharacter_[character] |= bit;
-      if (!fact.glyphNames.empty()) glyphConstraints_ |= bit;
-      for (const auto& name : fact.glyphNames) byGlyphName_[name] |= bit;
-    }
+  void add(const DfaFactSource& fact, std::uint64_t bit) {
+    for (unsigned context = 0; context < byContext_.size(); ++context)
+      if (contextMatches(fact, context)) byContext_[context] |= bit;
+    if (!fact.sourceCharacters.empty()) characterConstraints_ |= bit;
+    for (auto character : fact.sourceCharacters) byCharacter_[character] |= bit;
+    if (!fact.glyphNames.empty()) glyphConstraints_ |= bit;
+    for (const auto& name : fact.glyphNames) byGlyphName_[name] |= bit;
   }
 
-  std::uint64_t match(const GlyphFactInput& glyph) const {
-    auto result = byContext_[glyphFactContext(glyph)];
+  std::uint64_t match(const GlyphFactInput& glyph, unsigned context) const {
+    auto result = byContext_[context];
     if (result & characterConstraints_) {
       const auto it = byCharacter_.find(glyph.sourceCharacter);
       result &= ~characterConstraints_ | (it != byCharacter_.end() ? it->second : 0);
@@ -372,6 +379,42 @@ class CompiledGlyphFacts {
   std::uint64_t glyphConstraints_ = 0;
 };
 
+bool matchesBranch(const DfaFactSource& fact, const GlyphFactInput& glyph, unsigned context) {
+  return contextMatches(fact, context) &&
+         (fact.sourceCharacters.empty() || std::find(fact.sourceCharacters.begin(), fact.sourceCharacters.end(),
+                                                     glyph.sourceCharacter) != fact.sourceCharacters.end()) &&
+         (fact.glyphNames.empty() || std::binary_search(fact.glyphNames.begin(), fact.glyphNames.end(), glyph.glyphName));
+}
+
+}  // namespace
+
+class CompiledGlyphFacts {
+ public:
+  explicit CompiledGlyphFacts(std::span<const DfaFactSource> facts) {
+    if (facts.size() > 64)
+      throw std::invalid_argument("a declarative-policy catalog cannot contain more than 64 facts");
+    for (std::size_t index = 0; index < facts.size(); ++index) {
+      const auto bit = std::uint64_t{1} << index;
+      const auto& fact = facts[index];
+      first_.add(fact, bit);
+      if (alternatives_.size() < fact.alternatives.size()) alternatives_.resize(fact.alternatives.size());
+      for (std::size_t i = 0; i < fact.alternatives.size(); ++i)
+        alternatives_[i].add(fact.alternatives[i], bit);
+    }
+  }
+
+  std::uint64_t match(const GlyphFactInput& glyph) const {
+    const auto context = glyphFactContext(glyph);
+    auto result = first_.match(glyph, context);
+    for (const auto& index : alternatives_) result |= index.match(glyph, context);
+    return result;
+  }
+
+ private:
+  FactIndex first_;
+  std::vector<FactIndex> alternatives_;
+};
+
 std::uint64_t glyphFacts(const GlyphFactInput& glyph,
                          std::span<const DfaFactSource> sourceFacts) {
   if (sourceFacts.size() > 64) {
@@ -382,21 +425,9 @@ std::uint64_t glyphFacts(const GlyphFactInput& glyph,
   std::uint64_t result = 0;
   for (std::size_t index = 0; index < sourceFacts.size(); ++index) {
     const auto& fact = sourceFacts[index];
-    // Every discriminator the fact declares must hold.
-    if (!contextMatches(fact, context)) continue;
-    if (!fact.sourceCharacters.empty() &&
-        std::find(fact.sourceCharacters.begin(), fact.sourceCharacters.end(),
-                  static_cast<int>(glyph.sourceCharacter)) ==
-            fact.sourceCharacters.end()) {
-      continue;
-    }
-    // glyphNames is kept sorted by resolveJustificationGlyphSets.
-    if (!fact.glyphNames.empty() &&
-        !std::binary_search(fact.glyphNames.begin(), fact.glyphNames.end(),
-                            glyph.glyphName)) {
-      continue;
-    }
-    result |= std::uint64_t{1} << index;
+    const auto matches = [&](const auto& branch) { return matchesBranch(branch, glyph, context); };
+    if (matches(fact) || std::any_of(fact.alternatives.begin(), fact.alternatives.end(), matches))
+      result |= std::uint64_t{1} << index;
   }
   return result;
 }
@@ -427,9 +458,12 @@ void resolveJustificationGlyphSets(
     CompiledJustificationCatalog& catalog,
     const JustificationGlyphSetResolver& resolve) {
   for (auto& fact : catalog.facts) {
-    if (fact.glyphSetRef < 0) continue;
-    fact.glyphNames =
-        expandGlyphSet(resolve, fact.glyphSetRef, "justification fact " + fact.name);
+    const auto expand = [&](DfaFactSource& branch) {
+      if (branch.glyphSetRef >= 0)
+        branch.glyphNames = expandGlyphSet(resolve, branch.glyphSetRef, "justification fact " + fact.name);
+    };
+    expand(fact);
+    for (auto& branch : fact.alternatives) expand(branch);
   }
   for (auto& attachment : catalog.attachments) {
     for (auto& response : attachment.responses)
@@ -485,28 +519,36 @@ CompiledJustificationCatalog compileJustificationCatalog(
   if (!source.opportunities.empty() && (!source.rules.empty() || !source.actions.empty())) throw std::invalid_argument("cannot mix opportunities with low-level DFA rules/bindings");
   for (const auto& opportunity : source.opportunities) {
     if (!opportunity.action.empty() && !opportunity.effects.empty()) throw std::invalid_argument("opportunity " + opportunity.name + " cannot combine an action reference and an inline body");
-    const auto* slots = &opportunity.pattern;
-    if (!opportunity.patternName.empty()) {
-      if (!slots->empty()) throw std::invalid_argument("opportunity " + opportunity.name + " cannot combine named and inline patterns");
-      const auto found = patterns.find(opportunity.patternName);
-      if (found == patterns.end()) throw std::invalid_argument("opportunity " + opportunity.name + " references unknown pattern " + opportunity.patternName);
-      slots = &found->second->slots;
-    }
-    DfaRuleSource rule{opportunity.name, {}};
-    for (const auto& slot : *slots) {
-      if (slot.inlineFact) {
-        if (!slot.fact.empty()) throw std::invalid_argument("opportunity slot cannot combine named and inline facts");
+    const auto lowerPattern = [&](const auto& slots, const std::string& name) {
+      const auto* resolved = &slots;
+      if (!name.empty()) {
+        if (!slots.empty()) throw std::invalid_argument("opportunity " + opportunity.name + " cannot combine named and inline patterns");
+        const auto found = patterns.find(name);
+        if (found == patterns.end()) throw std::invalid_argument("opportunity " + opportunity.name + " references unknown pattern " + name);
+        resolved = &found->second->slots;
+      }
+      std::vector<std::string> pattern;
+      for (const auto& slot : *resolved) {
+        if (!slot.inlineFact) {
+          pattern.push_back(slot.fact);
+          continue;
+        }
+        if (!slot.fact.empty()) throw std::invalid_argument("opportunity " + opportunity.name + " combines named and inline slot facts");
         auto fact = *slot.inlineFact;
         fact.name.clear();
         const auto found = std::find_if(source.facts.begin(), source.facts.end(), [&](auto other) { other.name.clear(); return other == fact; });
-        if (found != source.facts.end()) rule.pattern.push_back(found->name);
+        if (found != source.facts.end()) pattern.push_back(found->name);
         else {
-          fact.name = "$inline." + opportunity.name + "." + std::to_string(rule.pattern.size() + 1);
-          rule.pattern.push_back(fact.name);
+          fact.name = "$inline." + opportunity.name + "." + std::to_string(source.facts.size() + 1);
+          pattern.push_back(fact.name);
           source.facts.push_back(std::move(fact));
         }
-      } else rule.pattern.push_back(slot.fact);
-    }
+      }
+      return pattern;
+    };
+    DfaRuleSource rule{opportunity.name, lowerPattern(opportunity.pattern, opportunity.patternName)};
+    for (const auto& alternative : opportunity.alternatives)
+      rule.alternatives.push_back(lowerPattern(alternative.slots, alternative.name));
     source.rules.push_back(std::move(rule));
     auto action = opportunity.action;
     if (action.empty()) {
@@ -555,19 +597,21 @@ CompiledJustificationCatalog compileJustificationCatalog(
       throw std::invalid_argument("a justification rule has no name");
     if (!ruleIds.emplace(rule.name, id).second)
       throw std::invalid_argument("duplicate justification rule " + rule.name);
-    if (rule.pattern.empty())
-      throw std::invalid_argument("rule " + rule.name + " has no slots");
-
-    FixedSlotRule compiled{.id = id, .name = rule.name};
-    for (const auto& slot : rule.pattern) {
-      const auto found = factBits.find(slot);
-      if (found == factBits.end()) {
-        throw std::invalid_argument("rule " + rule.name +
-                                    " references unknown fact " + slot);
+    // The DFA deduplicates accepting IDs for the same span, even when
+    // multiple alternatives match. Selection and action dispatch share one ID.
+    const auto addPattern = [&](const auto& pattern) {
+      if (pattern.empty()) throw std::invalid_argument("rule " + rule.name + " has no slots");
+      FixedSlotRule compiled{.id = id, .name = rule.name};
+      for (const auto& slot : pattern) {
+        const auto found = factBits.find(slot);
+        if (found == factBits.end())
+          throw std::invalid_argument("rule " + rule.name + " references unknown fact " + slot);
+        compiled.pattern.push_back(any(found->second));
       }
-      compiled.pattern.push_back(any(found->second));
-    }
-    result.rules.push_back(std::move(compiled));
+      result.rules.push_back(std::move(compiled));
+    };
+    addPattern(rule.pattern);
+    for (const auto& alternative : rule.alternatives) addPattern(alternative);
   }
 
   // Attachments -------------------------------------------------------------

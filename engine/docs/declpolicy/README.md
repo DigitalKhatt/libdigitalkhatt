@@ -233,9 +233,30 @@ opportunity TerminalGroup1 {
 
 An opportunity's match can mix named and inline facts:
 `match [BehFirst { position last glyphs [meem.fina meem.fina.ii] }];`.
-An inline fact has the same discriminators and AND semantics as a named fact.
+An inline fact supports the same discriminators and alternatives as a named fact.
 Identical facts are interned where their definitions agree, including reuse of
 named fact bits. Empty inline facts are rejected, as are empty patterns.
+
+Use `or` or the regular expression alternation symbol `|` between complete
+patterns that share an action and a selection priority. Each branch can be
+an inline sequence or a named pattern.
+
+```fea
+opportunity TallJoin {
+  match [StretchLeft { glyphs @tallEnds }]
+      | [BeforeAlef { glyphs [alef.fina] chars ["آاأإ"] }]
+      | [RightJoin { glyphs [heh.fina] }];
+  action StretchPair;
+}
+```
+
+The DFA recognizes all branches under one opportunity ID. Two branches
+matching the same span produce one candidate. Selection direction and
+multiplicity apply across the alternatives. Branch order gives no priority.
+Keep separate opportunities when they need different priorities, records
+or overflow policies. Each branch is a fixed sequence of glyph slots, so
+the action can use `$1`, `$2` and other slot references as usual. The matcher
+does not interpret repetition, captures or other regular expression operators.
 
 Repeated matches can be declared once in an optional `patterns` block immediately
 after `facts`, before attachments and shared actions:
@@ -427,13 +448,23 @@ identifier, so `$self.cv02` would arrive as one token; arithmetic is functional
 `[-+]?[0-9]+` and would swallow the sign of an infix operator; and there is no
 `/` operator because `/` opens a `REGEXP` token.
 
-Facts take keyword-tagged discriminators, each optional and ANDed:
+Each fact branch requires all its discriminators to match the same glyph.
+Separate alternatives with `or` or `|`. Both spellings also work inside an
+inline fact. Each branch must have at least one discriminator.
 
 ```fea
 fact BehFirst  form medi chars [1576 1578];
 fact BehMedial glyphs @BehMediForms;      # any glyphset: class, glyph, or /regex/
 fact SubwordLast position last;
+fact EligibleTooth {
+  position first glyphs [behshape.init]
+  or position interior glyphs [behshape.medi];
+}
 ```
+
+Here an initial tooth must be first and a medial tooth must be interior.
+All alternatives set the same fact bit, including when tested by `isfact`.
+For a choice among glyph names alone, use one glyph set.
 
 `glyphs` accepts the same `glyphset` every other rule takes. Glyph sets are
 expanded to glyph *names* after the features are populated, because
