@@ -513,7 +513,7 @@ CompiledJustificationCatalog compileJustificationCatalog(
       action = "$inline." + opportunity.name;
       source.actionDefinitions.push_back({action, opportunity.effects});
     }
-    source.actions.push_back({opportunity.name, std::move(action)});
+    source.actions.push_back({opportunity.name, std::move(action), opportunity.overflow, opportunity.minimumRemaining});
   }
   if (source.name.empty()) {
     throw std::invalid_argument("justification catalog has no name");
@@ -845,9 +845,26 @@ CompiledJustificationCatalog compileJustificationCatalog(
           compiledEffect.kind = JustEffectKind::Vary;
           compiledEffect.attribute = writableAttributeId(effect.attribute);
           if (result.attributeAxes[compiledEffect.attribute] == NoGlyphAxis) {
-            throw std::invalid_argument("justification action " + definition.name +
-                                        " varies OpenType feature " + effect.attribute +
-                                        "; candidate ranges require a native glyph parameter");
+            // Both direct and named ranges lower to an adjacent minimum
+            // update and vary. A feature selects discrete alternatives.
+            const auto endpoint = [&](const JustExpr& value) {
+              if (value.size() != 1 || value.front().op != JustExprOp::Literal ||
+                  !(value.front().literal >= 0 && value.front().literal <= 65535) ||
+                  value.front().literal != std::trunc(value.front().literal))
+                throw std::invalid_argument("feature range requires integer bounds in " + definition.name);
+              return static_cast<int>(value.front().literal);
+            };
+            if (compiled.featureRange || &effects != &definition.effects || !effect.maximum.empty() ||
+                out.empty() || out.back().kind != JustEffectKind::Update || out.back().target != compiledEffect.target ||
+                out.back().attribute != compiledEffect.attribute)
+              throw std::invalid_argument("expected one unconditional feature range with minimum and preferred in " + definition.name);
+            const int minimum = endpoint(out.back().value);
+            const int preferred = endpoint(compileExpr(effect.value, definition.name));
+            if (preferred < minimum) throw std::invalid_argument("feature range minimum exceeds preferred in " + definition.name);
+            compiled.featureRange = JustificationAction::FeatureRange{minimum, preferred};
+            out.back().kind = JustEffectKind::FeatureRange;
+            out.back().value.clear();
+            continue;
           }
           compiledEffect.value = compileExpr(effect.value, definition.name);
           if (!effect.maximum.empty()) compiledEffect.maximum = compileExpr(effect.maximum, definition.name);
@@ -900,8 +917,12 @@ CompiledJustificationCatalog compileJustificationCatalog(
     if (declared == actionDefIds.end())
       throw std::invalid_argument("bind references undeclared action " +
                                   action.action);
-    result.actions.push_back(
-        {.rule = rule->second, .definition = declared->second});
+    if (!action.overflow.empty() && action.overflow != "stop" && action.overflow != "continue")
+      throw std::invalid_argument("expected overflow stop or continue for " + action.rule);
+    if (action.minimumRemaining && (action.overflow != "continue" || !std::isfinite(*action.minimumRemaining) || *action.minimumRemaining < 0))
+      throw std::invalid_argument("overflow continue requires a nonnegative minimum for " + action.rule);
+    result.actions.push_back({.rule = rule->second, .definition = declared->second,
+                              .continueMinimum = action.overflow == "continue" ? std::optional(action.minimumRemaining.value_or(0)) : std::nullopt});
   }
   for (const auto& [name, id] : ruleIds) {
     if (!rulesWithActions.contains(id))
@@ -1017,6 +1038,13 @@ CompiledJustificationCatalog compileJustificationCatalog(
                                     phase.selection);
       }
       const auto allocator = phaseAllocator(phase.allocator);
+      if (allocator != PolicyPhase::Allocator::FixedSteps) {
+        for (const auto& choice : result.selections.at(selection->second).rules) {
+          const auto binding = std::ranges::find(result.actions, choice.rule, &JustificationActionBinding::rule);
+          if (binding->continueMinimum || result.actionDefinitions.at(binding->definition).featureRange)
+            throw std::invalid_argument("overflow continue and feature ranges require fixed_steps in phase " + phase.selection);
+        }
+      }
       if (phase.levels < 1 || phase.levels > 255) {
         throw std::invalid_argument("invalid level count in phase " +
                                     phase.selection);

@@ -22,7 +22,7 @@ namespace {
 
 // Stands in for the cvXX feature map, so the evaluator can be exercised with
 // no font, no HarfBuzz and no line to measure.
-class FakeBackend final : public digitalkhatt::justify::JustificationStagingBackend {
+class FakeBackend : public digitalkhatt::justify::JustificationStagingBackend {
  public:
   using Attribute = digitalkhatt::justify::JustAttributeId;
   std::map<int, std::vector<std::pair<Attribute, double>>> committed;
@@ -654,6 +654,75 @@ int main() {
   ok &= expect(actionApplied && !overflow,
                "declarative policy consumes prepared glyph facts without HarfBuzz");
   ok &= expect(justifier.apply(1, preparedGlyphs, [](const FixedSlotActionSite&) { return FixedSlotActionResult::Overflow; }), "fixed-step overflow retains the historical stop signal");
+
+  {
+    auto ranged = source;
+    ranged.rules.clear();
+    ranged.actions.clear();
+    auto& definition = ranged.actionDefinitions.front();
+    definition.parameters = {"width"};
+    definition.effects.front().value = {{.op = "argument", .name = "width"}};
+    definition.effects.push_back({.kind = "update", .attribute = "cv02", .value = {{.op = "attribute", .name = "cv01"}}});
+    ranged.opportunities = {{.name = "ArbitraryRuleName", .pattern = {{.fact = "CustomTerminal"}},
+                             .action = "IncrementAlternate",
+                             .ranges = {{"body", {.minimum = {{.op = "literal", .literal = 1}}, .preferred = {{.op = "literal", .literal = 3}}}}},
+                             .arguments = {{{.op = "argument", .name = "body"}}},
+                             .overflow = "continue", .minimumRemaining = 200}};
+    struct WidthBackend final : FakeBackend {
+      std::vector<std::pair<int, int>> attempts;
+      FixedSlotActionResult commitTransaction(int word) override {
+        const int width = static_cast<int>(read(word, 0));
+        attempts.emplace_back(word, width);
+        if (word == 0 || width > 2) return FixedSlotActionResult::Overflow;
+        return FakeBackend::commitTransaction(word);
+      }
+    };
+    const auto policy = compileJustificationCatalog(ranged);
+    const std::array words{preparedGlyphs.front(), FixedSlotGlyphInput{.facts = 1, .wordIndex = 1, .subwordIndex = 0, .baseIndex = 0, .indexInLine = 1}};
+    for (int remaining : {199, 200, 201}) {
+      WidthBackend backend;
+      DeclPolicyExecutionState state;
+      const std::array phases{PolicyPhase{.selection = 0, .levels = 1}};
+      const auto stopped = DeclPolicyJustifier(policy).applyStage(2, words, phases, state, [&](const auto& site) {
+        return evaluateJustificationAction(policy, policy.actionDefinitions.at(site.definition), site.context,
+                                           site.matchOffset, site.anchorSlot, site.wordIndex, backend);
+      }, {}, CandidateWidthMode::Advance, [&] { return remaining; });
+      std::vector<std::pair<int, int>> expected{{0, 3}, {0, 2}, {0, 1}};
+      if (remaining >= 200) expected.insert(expected.end(), {{1, 3}, {1, 2}});
+      ok &= expect(stopped == (remaining < 200) && backend.attempts == expected,
+                   "try each smaller value immediately, then apply the inclusive continuation threshold");
+      ok &= expect(state.recordsByWord[0].empty() && !backend.committed.contains(0) &&
+                       (remaining < 200 ? backend.committed.empty() : backend.read(1, 1) == 2 && state.recordsByWord[1].contains("ArbitraryRecordName")),
+                   "only a fitting attempt commits dependent writes and the word record");
+    }
+    for (const bool skip : {false, true}) {
+      auto plain = source;
+      plain.actions.front().overflow = skip ? "continue" : "stop";
+      const auto configured = compileJustificationCatalog(plain);
+      std::vector<int> visited;
+      const bool halted = DeclPolicyJustifier(configured).apply(2, words, [&](const auto& site) {
+        visited.push_back(site.wordIndex);
+        return site.wordIndex == 0 ? FixedSlotActionResult::Overflow : FixedSlotActionResult::Positive;
+      });
+      ok &= expect(halted == !skip && visited == (skip ? std::vector<int>{0, 1} : std::vector<int>{0}),
+                   "overflow works independently of feature ranges");
+    }
+    for (int invalid = 0; invalid < 7; ++invalid) {
+      auto bad = ranged;
+      auto& opportunity = bad.opportunities.front();
+      auto& bounds = opportunity.ranges.front().bounds;
+      if (invalid == 0) bounds.minimum.clear();
+      if (invalid == 1) bounds.minimum.front().literal = 4;
+      if (invalid == 2) bounds.preferred.front().literal = 1.5;
+      if (invalid == 3) opportunity.minimumRemaining = -1;
+      if (invalid == 4) opportunity.overflow = "stop";
+      if (invalid == 5) opportunity.overflow = "unknown";
+      if (invalid == 6) bad.stages.front().phases.front().allocator = "candidate_pool";
+      bool rejected = false;
+      try { (void)compileJustificationCatalog(bad); } catch (const std::invalid_argument&) { rejected = true; }
+      ok &= expect(rejected, "reject invalid feature ranges, continuation limits and allocators");
+    }
+  }
 
   {
     auto choiceRecordSource = source;

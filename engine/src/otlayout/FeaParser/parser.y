@@ -960,6 +960,20 @@ justdfa_opportunity_body
 		if (!$$.action.empty() || !$$.effects.empty()) { error(yyla.location, "An opportunity requires one action call or an inline body, not both"); YYERROR; }
 		$$.action = $action; $$.arguments = std::move($arguments);
 	  }
+	| justdfa_opportunity_body identifier[property] identifier[mode] ';'
+	  {
+		$$ = std::move($1);
+		if ($property != "overflow" || !$$.overflow.empty()) { error(yyla.location, "Expected one overflow stop or overflow continue clause"); YYERROR; }
+		$$.overflow = $mode;
+	  }
+	| justdfa_opportunity_body identifier[property] identifier[mode] identifier[bound] doubleorint[value] ';'
+	  {
+		$$ = std::move($1);
+		if ($property != "overflow" || $mode != "continue" || $bound != "minimum" || !$$.overflow.empty()) {
+			error(yyla.location, "Expected overflow continue minimum <width>"); YYERROR;
+		}
+		$$.overflow = $mode; $$.minimumRemaining = $value;
+	  }
 	| justdfa_opportunity_body justdfa_named_range[range]
 	  { $$ = std::move($1); $$.ranges.push_back(std::move($range)); }
 	| justdfa_opportunity_body PREPARE '{' justdfa_effects[effects] '}'

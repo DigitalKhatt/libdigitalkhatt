@@ -175,6 +175,8 @@ struct DfaActionDefSource {
 struct DfaActionSource {
   std::string rule;
   std::string action;
+  std::string overflow;
+  std::optional<double> minimumRemaining;
   bool operator==(const DfaActionSource&) const = default;
 };
 
@@ -216,6 +218,8 @@ struct DfaOpportunitySource {
   std::string patternName;
   std::vector<DfaNamedRangeSource> ranges;
   std::vector<DfaExprSource> arguments;
+  std::string overflow;
+  std::optional<double> minimumRemaining;
   bool operator==(const DfaOpportunitySource&) const = default;
 };
 

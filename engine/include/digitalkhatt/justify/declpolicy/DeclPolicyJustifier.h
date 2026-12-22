@@ -103,7 +103,8 @@ class DeclPolicyJustifier {
   bool apply(std::size_t wordCount,
              std::span<const FixedSlotGlyphInput> glyphs,
              const FixedSlotActionCallback& applyAction,
-             const FixedSlotRecognitionCallback& recognizeAcceptedWord = {}) const;
+             const FixedSlotRecognitionCallback& recognizeAcceptedWord = {},
+             const std::function<double()>& remainingWidth = {}) const;
 
   bool applyStage(std::size_t wordCount,
                   std::span<const FixedSlotGlyphInput> glyphs,
@@ -111,7 +112,8 @@ class DeclPolicyJustifier {
                   DeclPolicyExecutionState& state,
                   const FixedSlotActionCallback& applyAction,
                   const FixedSlotRecognitionCallback& recognizeAcceptedWord = {},
-                  CandidateWidthMode widthMode = CandidateWidthMode::Advance) const;
+                  CandidateWidthMode widthMode = CandidateWidthMode::Advance,
+                  const std::function<double()>& remainingWidth = {}) const;
 
   // Enumerates a stable snapshot of all candidates across all words without
   // executing an action or changing recognition/record state.

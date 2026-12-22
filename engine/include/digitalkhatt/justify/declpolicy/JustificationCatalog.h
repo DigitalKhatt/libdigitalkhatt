@@ -31,6 +31,8 @@ struct JustificationActionBinding {
   // Slot of the matched span this action is anchored at: -1 means the first
   // slot.  Reserved for per-slot binds; only -1 is produced today.
   int slot = -1;
+  // No value stops at overflow. Zero continues unconditionally.
+  std::optional<double> continueMinimum;
   bool operator==(const JustificationActionBinding&) const = default;
 };
 
@@ -90,6 +92,7 @@ enum class JustEffectKind : std::uint8_t { Forbid,
                                            Clear,
                                            Lookup,
                                            When,
+                                           FeatureRange,
                                            Vary,
                                            Derive };
 
@@ -123,6 +126,11 @@ struct JustificationAction {
   // by the effects before it, which is what lets an expression use a value the
   // action itself has just written.
   std::vector<JustEffect> effects;
+  struct FeatureRange {
+    int minimum, preferred;
+    bool operator==(const FeatureRange&) const = default;
+  };
+  std::optional<FeatureRange> featureRange;
   bool operator==(const JustificationAction&) const = default;
 };
 

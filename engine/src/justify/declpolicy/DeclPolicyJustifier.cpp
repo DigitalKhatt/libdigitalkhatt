@@ -175,7 +175,7 @@ std::vector<const Opportunity*> candidatesFor(const SelectionPolicy& selection, 
 
 }  // namespace
 
-bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, std::span<const PolicyPhase> phases, DeclPolicyExecutionState& state, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord, CandidateWidthMode widthMode) const {
+bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, std::span<const PolicyPhase> phases, DeclPolicyExecutionState& state, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord, CandidateWidthMode widthMode, const std::function<double()>& remainingWidth) const {
   if (!catalog_.dfa) throw std::runtime_error("compiled justification catalog has no DFA");
   if (state.stopped) return true;
   if (state.currentGlyphs.empty()) state.currentGlyphs.assign(glyphs.begin(), glyphs.end());
@@ -194,16 +194,14 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
   if (state.recordsByWord.size() != wordCount) throw std::runtime_error("declarative-policy execution state has the wrong word count");
   auto& recordsByWord = state.recordsByWord;
 
-  const auto runOpportunity = [&](const SelectionPolicy& selection, int wordIndex, const Opportunity& opportunity) {
+  const auto runOpportunity = [&](const SelectionPolicy& selection, int wordIndex, const Opportunity& opportunity, const JustificationActionBinding& action) {
     auto& records = recordsByWord[wordIndex];
     if (!passesRecordConstraints(selection, opportunity, records)) return FixedSlotActionResult::Forbidden;
-    const auto* action = actionFor(opportunity.rule, catalog_.actions);
-    if (action == nullptr) return FixedSlotActionResult::NoChange;
     const auto& wordSlots = recognition[wordIndex].slots;
     const std::span<const FixedSlotSlot> context(wordSlots.data() + opportunity.subwordFirst, static_cast<std::size_t>(opportunity.subwordCount));
     const auto result = applyAction({
-        .definition = action->definition,
-        .anchorSlot = action->slot < 0 ? 0 : action->slot,
+        .definition = action.definition,
+        .anchorSlot = action.slot < 0 ? 0 : action.slot,
         .rule = opportunity.rule,
         .wordIndex = wordIndex,
         .subwordIndex = opportunity.subwordIndex,
@@ -241,8 +239,17 @@ bool DeclPolicyJustifier::applyStage(std::size_t wordCount, std::span<const Fixe
         std::vector<const Opportunity*> current;
         if (!preselect) current = candidatesFor(selection, recognition[wordIndex], &recordsByWord[wordIndex]);
         for (const auto* opportunity : preselect ? matches[wordIndex] : current) {
-          const auto result = runOpportunity(selection, wordIndex, *opportunity);
-          if (result == FixedSlotActionResult::Overflow) return true;
+          const auto* action = actionFor(opportunity->rule, catalog_.actions);
+          if (!action) break;
+          const auto result = runOpportunity(selection, wordIndex, *opportunity, *action);
+          if (result == FixedSlotActionResult::Overflow) {
+            if (!action->continueMinimum) return true;
+            if (*action->continueMinimum > 0) {
+              if (!remainingWidth) throw std::logic_error("conditional overflow requires remaining line width");
+              if (remainingWidth() < *action->continueMinimum) return true;
+            }
+            break;
+          }
           if (result == FixedSlotActionResult::Forbidden && !selection.reverseBest) continue;
           break;
         }
@@ -326,12 +333,12 @@ void DeclPolicyJustifier::collectStageCandidates(std::size_t wordCount, std::spa
   }
 }
 
-bool DeclPolicyJustifier::apply(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord) const {
+bool DeclPolicyJustifier::apply(std::size_t wordCount, std::span<const FixedSlotGlyphInput> glyphs, const FixedSlotActionCallback& applyAction, const FixedSlotRecognitionCallback& recognizeAcceptedWord, const std::function<double()>& remainingWidth) const {
   DeclPolicyExecutionState state;
   const auto& policy = catalog_.stretchPolicy(stretchPolicy_);
   for (const auto& step : policy.steps) {
     if (step.operation != LineStepOp::Stage) continue;
-    if (applyStage(wordCount, glyphs, step.phases, state, applyAction, recognizeAcceptedWord, policy.candidateWidth)) return true;
+    if (applyStage(wordCount, glyphs, step.phases, state, applyAction, recognizeAcceptedWord, policy.candidateWidth, remainingWidth)) return true;
   }
   return false;
 }

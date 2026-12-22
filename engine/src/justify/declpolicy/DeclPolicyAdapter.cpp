@@ -1161,7 +1161,7 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
             site.context, site.matchOffset, site.anchorSlot, site.wordIndex,
             backend);
       },
-      recognizeAcceptedWord, candidateWidth);
+      recognizeAcceptedWord, candidateWidth, [&] { return justInfo.desiredWidth - justInfo.textLineWidth; });
 }
 
 }  // namespace digitalkhatt::justify::decl

@@ -165,7 +165,7 @@ class ActionRun {
 };
 
 void runEffects(const std::vector<JustEffect>& effects, const ActionRun& run,
-                JustificationStagingBackend& backend, bool& forbidden) {
+                JustificationStagingBackend& backend, bool& forbidden, int featureValue) {
   for (const auto& effect : effects) {
     if (forbidden) return;
     if (effect.kind == JustEffectKind::Forbid) {
@@ -174,7 +174,7 @@ void runEffects(const std::vector<JustEffect>& effects, const ActionRun& run,
     }
     if (effect.kind == JustEffectKind::When) {
       if (run.evaluate(effect.condition) != 0) {
-        runEffects(effect.nested, run, backend, forbidden);
+        runEffects(effect.nested, run, backend, forbidden, featureValue);
       }
       continue;
     }
@@ -205,6 +205,9 @@ void runEffects(const std::vector<JustEffect>& effects, const ActionRun& run,
         for (const auto& write : effect.writes) {
           backend.update(target, write.attribute, run.evaluate(write.value));
         }
+        break;
+      case JustEffectKind::FeatureRange:
+        backend.update(target, effect.attribute, featureValue);
         break;
       case JustEffectKind::Vary:
         if (effect.maximum.empty()) backend.vary(target, effect.attribute, run.evaluate(effect.value));
@@ -238,14 +241,21 @@ FixedSlotActionResult evaluateJustificationAction(
   (void)catalog;
   const ActionRun run(context, matchOffset, anchorSlot, backend);
 
-  backend.beginTransaction();
-  bool forbidden = false;
-  runEffects(action.effects, run, backend, forbidden);
-  if (forbidden) {
-    backend.abortTransaction();
-    return FixedSlotActionResult::Forbidden;
+  // Replay from committed state so dependent writes see this attempt's value.
+  int value = action.featureRange ? action.featureRange->preferred : 0;
+  for (;;) {
+    backend.beginTransaction();
+    bool forbidden = false;
+    runEffects(action.effects, run, backend, forbidden, value);
+    if (forbidden) {
+      backend.abortTransaction();
+      return FixedSlotActionResult::Forbidden;
+    }
+    const auto result = backend.commitTransaction(wordIndex);
+    if (result != FixedSlotActionResult::Overflow || !action.featureRange || value == action.featureRange->minimum)
+      return result;
+    --value;
   }
-  return backend.commitTransaction(wordIndex);
 }
 
 }  // namespace digitalkhatt::justify

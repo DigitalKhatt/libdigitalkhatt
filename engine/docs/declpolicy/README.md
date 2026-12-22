@@ -272,7 +272,7 @@ matching pass or scheduling layer is introduced.
 OldMadina shares repeated multi-slot connections through named patterns while
 keeping simple one-slot matches and unique patterns inline.
 
-`range` requires a `preferred` expression. An omitted `minimum` retains the
+A native parameter range requires a `preferred` expression. An omitted `minimum` retains the
 current staged value; an omitted `maximum` uses the preferred endpoint as the
 full continuation limit. An explicit minimum installs the mandatory activation
 value. Bounds accept the same expressions as updates. The old `vary ... to ...`
@@ -942,6 +942,45 @@ in `tests/declpolicy/WeightedShrinkIntegrationTest.cpp` covers decreasing native
 ranges, weighted allocation, small budgets, replay, contextual feature probes,
 additive fallback composition, repeat guards, and discrete subword limits;
 its header contains the command for the existing GUI probe runner.
+
+### Oversized fixed-step candidates
+
+A fixed-step action can try a range of integer OpenType feature values.
+For example, the following opportunity tries the preferred body width
+first and immediately tries the smaller body at the same site if the
+preferred form overflows.
+
+```fea
+opportunity LongKaf {
+  match [Kaf FollowingBase];
+  range body minimum 1 preferred 2;
+  action ApplyKafPair(body);
+  overflow continue minimum 500;
+}
+```
+
+The action assigns its argument with `update $1:cv03 = bodyWidth;`.
+An action can also declare the range directly with
+`range $1:cv03 minimum 1 preferred 2;`. A fixed-step action supports one
+unconditional feature range with integer bounds from 0 through 65535.
+Both bounds are required. It tries each value down to the minimum, in
+steps of one, and replays the entire action from the committed state.
+Only overflow triggers another attempt. An accepted action records its
+site once. Forbidden and unchanged actions keep their ordinary behavior.
+
+The overflow policy applies after the last attempt. It also works on an
+opportunity without a range.
+
+| Clause | When a candidate still exceeds the available width |
+| --- | --- |
+| Omitted or `overflow stop;` | Stop further fixed-step stretching. |
+| `overflow continue;` | Skip this word and continue. |
+| `overflow continue minimum 500;` | Continue if the line has at least 500 FU left. Otherwise stop. |
+
+The threshold uses the committed line width. It does not prevent the first
+attempt or shorten the range. Use an action guard such as
+`forbid underfull() < 730;` to skip an attempt up front. Pool allocators
+have their own fitting rules and reject feature ranges and overflow continuation.
 
 ### Scored candidate pools
 
