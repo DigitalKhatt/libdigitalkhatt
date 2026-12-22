@@ -951,11 +951,14 @@ first and immediately tries the smaller body at the same site if the
 preferred form overflows.
 
 ```fea
-opportunity LongKaf {
-  match [Kaf FollowingBase];
-  range body minimum 1 preferred 2;
-  action ApplyKafPair(body);
-  overflow continue minimum 500;
+opportunities {
+  overflow continue minimum 200;
+
+  opportunity LongKaf {
+    match [Kaf FollowingBase];
+    range body minimum 1 preferred 2;
+    action ApplyKafPair(body);
+  }
 }
 ```
 
@@ -968,12 +971,15 @@ steps of one, and replays the entire action from the committed state.
 Only overflow triggers another attempt. An accepted action records its
 site once. Forbidden and unchanged actions keep their ordinary behavior.
 
-The overflow policy applies after the last attempt. It also works on an
-opportunity without a range.
+The overflow policy applies after the last attempt, including for opportunities
+without a range. Set a default once at the start of `opportunities`, before the
+first opportunity. Without a default, overflow stops stretching. A clause inside
+an opportunity replaces the entire default. For example, `overflow continue;`
+removes the inherited 200 FU threshold for that opportunity.
 
 | Clause | When a candidate still exceeds the available width |
 | --- | --- |
-| Omitted or `overflow stop;` | Stop further fixed-step stretching. |
+| `overflow stop;` | Stop further fixed-step stretching. |
 | `overflow continue;` | Skip this word and continue. |
 | `overflow continue minimum 500;` | Continue if the line has at least 500 FU left. Otherwise stop. |
 

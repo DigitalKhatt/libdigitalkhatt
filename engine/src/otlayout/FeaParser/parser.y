@@ -112,7 +112,8 @@
 %type <std::vector<digitalkhatt::justify::DfaExprSource>> justdfa_call_arguments;
 %type <digitalkhatt::justify::DfaPatternSource> justdfa_pattern;
 %type <std::vector<digitalkhatt::justify::DfaPatternSource>> justdfa_patterns justdfa_pattern_list;
-%type <std::vector<digitalkhatt::justify::DfaOpportunitySource>> justdfa_opportunities;
+%type <std::vector<digitalkhatt::justify::DfaOpportunitySource>> justdfa_opportunities justdfa_opportunity_list;
+%type <std::pair<std::string, std::optional<double>>> justdfa_overflow;
 %type <std::vector<digitalkhatt::justify::DfaOpportunitySlotSource>> justdfa_match_slots;
 %type <digitalkhatt::justify::DfaRangeSource> justdfa_range_options;
 %type <digitalkhatt::justify::DfaSelectionSource> justdfa_selection justdfa_selection_body;
@@ -943,8 +944,38 @@ character_list
 	;
 
 justdfa_opportunities
+	: justdfa_opportunity_list { $$ = std::move($1); }
+	| justdfa_overflow[defaults] justdfa_opportunity_list[items]
+	  {
+		$$ = std::move($items);
+		for (auto& item : $$) {
+			if (!item.overflow.empty()) continue;
+			item.overflow = $defaults.first;
+			item.minimumRemaining = $defaults.second;
+		}
+	  }
+	;
+
+justdfa_opportunity_list
 	: { $$ = {}; }
-	| justdfa_opportunities justdfa_opportunity { $$ = std::move($1); $$.push_back(std::move($2)); }
+	| justdfa_opportunity_list justdfa_opportunity { $$ = std::move($1); $$.push_back(std::move($2)); }
+	;
+
+justdfa_overflow
+	: identifier[property] identifier[mode] ';'
+	  {
+		if ($property != "overflow" || ($mode != "stop" && $mode != "continue")) {
+			error(@$, "Expected overflow stop or overflow continue"); YYERROR;
+		}
+		$$ = {$mode, std::nullopt};
+	  }
+	| identifier[property] identifier[mode] identifier[bound] doubleorint[value] ';'
+	  {
+		if ($property != "overflow" || $mode != "continue" || $bound != "minimum" || !std::isfinite($value) || $value < 0) {
+			error(@$, "Expected overflow continue minimum <nonnegative width>"); YYERROR;
+		}
+		$$ = {$mode, $value};
+	  }
 	;
 
 justdfa_opportunity
@@ -960,19 +991,12 @@ justdfa_opportunity_body
 		if (!$$.action.empty() || !$$.effects.empty()) { error(yyla.location, "An opportunity requires one action call or an inline body, not both"); YYERROR; }
 		$$.action = $action; $$.arguments = std::move($arguments);
 	  }
-	| justdfa_opportunity_body identifier[property] identifier[mode] ';'
+	| justdfa_opportunity_body justdfa_overflow[policy]
 	  {
 		$$ = std::move($1);
-		if ($property != "overflow" || !$$.overflow.empty()) { error(yyla.location, "Expected one overflow stop or overflow continue clause"); YYERROR; }
-		$$.overflow = $mode;
-	  }
-	| justdfa_opportunity_body identifier[property] identifier[mode] identifier[bound] doubleorint[value] ';'
-	  {
-		$$ = std::move($1);
-		if ($property != "overflow" || $mode != "continue" || $bound != "minimum" || !$$.overflow.empty()) {
-			error(yyla.location, "Expected overflow continue minimum <width>"); YYERROR;
-		}
-		$$.overflow = $mode; $$.minimumRemaining = $value;
+		if (!$$.overflow.empty()) { error(@policy, "Duplicate opportunity overflow clause"); YYERROR; }
+		$$.overflow = std::move($policy.first);
+		$$.minimumRemaining = $policy.second;
 	  }
 	| justdfa_opportunity_body justdfa_named_range[range]
 	  { $$ = std::move($1); $$.ranges.push_back(std::move($range)); }
