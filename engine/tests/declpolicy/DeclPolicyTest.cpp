@@ -603,9 +603,10 @@ int main() {
   {
     auto fixed = source;
     fixed.stretchPolicies.front().candidateWidth = "source_word";
-    bool rejected = false;
-    try { (void)compileJustificationCatalog(fixed); } catch (const std::invalid_argument&) { rejected = true; }
-    ok &= expect(rejected, "source slots cannot use glyph form tests");
+    const auto forms = compileJustificationCatalog(fixed);
+    ok &= expect(glyphFacts({.glyphName = "behshape.fina", .sourceCharacter = u'ب'}, forms) == 1 &&
+                 glyphFacts({.glyphName = "behshape.medi", .sourceCharacter = u'ب'}, forms) == 0,
+                 "source slots can constrain the natural glyph form");
     fixed.facts.front().form.clear();
     fixed.facts.front().position = "interior";
     fixed.selections.front().traversal = "reverse_best";
@@ -625,6 +626,16 @@ int main() {
     ok &= expect(order == std::vector<int>{7, 1}, "reverse_best includes the first word and never retries a blocked word");
 
     fixed.stretchPolicies.front().candidateWidth = "source_context";
+    {
+      auto named = fixed;
+      named.facts.front().glyphSetRef = 0;
+      auto catalog = compileJustificationCatalog(named);
+      resolveJustificationGlyphSets(catalog, [](int) { return std::vector<std::string>{"behshape.medi"}; });
+      ok &= expect(glyphFacts({.glyphName = "behshape.medi", .sourceCharacter = u'ب'}, catalog) == 1 &&
+                   glyphFacts({.glyphName = "behshape.medi.beforeseen", .sourceCharacter = u'ب'}, catalog) == 0 &&
+                   glyphFacts({.sourceCharacter = u'ب'}, catalog) == 0,
+                   "source_context matches only eligible glyphs at the source cluster");
+    }
     fixed.selections.front().traversal = "last_first";
     fixed.selections.front().differentPosition = {"ArbitraryRecordName"};
     fixed.stages.front().phases.front().levels = 2;

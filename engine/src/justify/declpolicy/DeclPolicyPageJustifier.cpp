@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <hb.h>
@@ -125,19 +125,12 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
 
 JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio, int spaceWidth, const CompiledLineRecipe& stretchPolicy,
                              const CompiledLineRecipe& shrinkPolicy, FeatureJustificationLayout& layout,
-                             int lineIndex, std::optional<double> measuredWidth) {
+                             int lineIndex, runtime::ShapingBuffer measurement) {
   const auto* catalog = layout.justificationCatalog();
   const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-  // Only glyph-based stages need recognition and per-word measurements.
-  const auto needsRecognition = [](const CompiledLineRecipe& recipe) {
-    return !usesSourceSlots(recipe.candidateWidth) &&
-           std::ranges::any_of(recipe.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; });
-  };
-  const bool reuseMeasurement = measuredWidth && !needsRecognition(*measuredWidth < desiredWidth ? stretchPolicy : shrinkPolicy);
-  runtime::ShapingBuffer recognitionBuffer;
-  if (!reuseMeasurement)
-    recognitionBuffer.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}));
-  const double currentLineWidth = recognitionBuffer ? getBufferWidth(recognitionBuffer.get()) : *measuredWidth;
+  if (!measurement) measurement.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}));
+  const double currentLineWidth = getBufferWidth(measurement.get());
+  const auto& recipe = currentLineWidth < desiredWidth ? stretchPolicy : shrinkPolicy;
   JustInfo justInfo{.fontFeatures = {},
                     .desiredWidth = desiredWidth,
                     .textLineWidth = currentLineWidth,
@@ -146,10 +139,10 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                     .layout = &layout,
                     .catalog = catalog,
                     .lineIndex = lineIndex,
-                    .recognitionBuffer = recognitionBuffer.get()};
-  if (!reuseMeasurement)
+                    .recognitionBuffer = measurement.get()};
+  if (!usesSourceSlots(recipe.candidateWidth) &&
+      std::ranges::any_of(recipe.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; }))
     for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}), {}});
-  const auto& recipe = currentLineWidth < desiredWidth ? stretchPolicy : shrinkPolicy;
   ShapingLineBackend backend(lineTextInfo, justInfo, layout, recipe.parameterQuantization, recipe.candidateWidth);
   auto result = decl::executeLineJustificationPolicy(stretchPolicy.steps, shrinkPolicy.steps, {desiredWidth, currentLineWidth, static_cast<double>(spaceWidth), lineTextInfo.simpleSpaceIndexes.size(), lineTextInfo.ayaSpaceIndexes.size()}, backend);
   result.fontFeatures = justInfo.baselineFeatures.empty() ? std::move(justInfo.fontFeatures) : runtime::resolvedJustificationFeatures(justInfo);
@@ -175,7 +168,8 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
   const int spaceWidth = getWidth(u" ", justifyFont.get(), {});
   const bool adaptive = justOption.justStyle == JustStyle::AdaptiveMargins;
   vector<LineTextInfo> linesTextInfo;
-  vector<std::optional<double>> measuredWidths(lines.size());
+  // Reuse the natural GSUB result for glyph facts without shaping the line twice.
+  vector<runtime::ShapingBuffer> measurements(lines.size());
   vector<double> ratios;
   vector<double> naturalWidths;
   linesTextInfo.reserve(lines.size());
@@ -187,8 +181,9 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     if (adaptive && (line.lineType != LineType::Line || line.width != pageWidth || !decl::pageLineRule(policy, line).justify)) continue;
     const double fontSizeLineWidthRatio = static_cast<double>(FONTSIZE) * emScale / line.width;
     const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-    const double width = getWidth(line.text, justifyFont.get(), {});
-    measuredWidths[linesTextInfo.size() - 1] = width;
+    auto& measurement = measurements[linesTextInfo.size() - 1];
+    measurement.reset(shapeForMeasurement(line.text, justifyFont.get(), {}));
+    const double width = getBufferWidth(measurement.get());
     if (width > 0) {
       ratios.push_back(desiredWidth / width);
       if (adaptive) naturalWidths.push_back(width * emScale);
@@ -217,7 +212,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     JustResultByLine result;
     if (treatment.justify) {
       const double ratio = targetWidth != 0 ? static_cast<double>(FONTSIZE) * emScale / targetWidth : 1;
-      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_, static_cast<int>(index), measuredWidths[index]);
+      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_, static_cast<int>(index), std::move(measurements[index]));
     } else {
       result.simpleSpacing = result.ayaSpacing = spaceWidth;
       result.xScale = 1;

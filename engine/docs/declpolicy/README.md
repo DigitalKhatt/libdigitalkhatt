@@ -30,9 +30,13 @@ for the standard regression run. Use `--stretch-policy` for explicit overrides.
 ### Source and glyph recognition
 
 Fixed-step policies can match original characters throughout a line.
-The two source modes allow character and subword position tests, character
-attachments and OpenType feature writes. A substitution can change the
-output glyphs without changing which source positions are selectable.
+Both source modes also support `glyphs` and `form` tests on the natural
+shape of each source base. The engine reuses the measured line and matches
+the glyph at the base's source cluster. A base with no glyph at its cluster
+keeps its character and position facts. Feature changes during stretching
+do not change the original matches. Attachments use characters and actions
+write OpenType features. An OTF provider must expose the logical glyph names
+used in these tests, including the base name of each generated width variant.
 `position interior` excludes both ends of the joining run and
 `position nonfirst` excludes its first base. The engine selects matches
 before testing position records, so a used connection cannot expose a

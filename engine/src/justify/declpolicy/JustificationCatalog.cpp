@@ -1090,18 +1090,16 @@ CompiledJustificationCatalog compileJustificationCatalog(
     const auto widthMode = candidateWidthMode(policy.candidateWidth.value_or("advance"));
     const bool sourceSlots = usesSourceSlots(widthMode);
     if (sourceSlots) {
-      // No post-substitution glyph information is available in this mode.
-      const auto needsGlyph = [](const auto& fact) { return !fact.form.empty() || fact.glyphSetRef >= 0 || !fact.glyphNames.empty(); };
       const auto byGlyph = [](const auto& attachment) { return attachment.matchesFindGlyphs() || attachment.matchesSkipGlyphs(); };
       const auto usesLookup = [](const auto& self, const auto& effects) -> bool {
         for (const auto& effect : effects)
           if (effect.kind == JustEffectKind::Lookup || self(self, effect.nested)) return true;
         return false;
       };
-      if (!stretch || std::ranges::any_of(result.facts, needsGlyph) || std::ranges::any_of(result.attachments, byGlyph) ||
+      if (!stretch || std::ranges::any_of(result.attachments, byGlyph) ||
           std::ranges::any_of(result.attributeAxes, [](auto axis) { return axis != NoGlyphAxis; }) ||
           std::ranges::any_of(result.actionDefinitions, [&](const auto& action) { return usesLookup(usesLookup, action.effects); }))
-        throw std::invalid_argument("source width measurement requires character facts, character attachments and feature-only stretch actions");
+        throw std::invalid_argument("source width measurement requires character attachments and feature-only stretch actions");
     }
     for (const auto& sourceStep : policy.steps) {
       auto step = compileLinePolicyStep(sourceStep, stretch);

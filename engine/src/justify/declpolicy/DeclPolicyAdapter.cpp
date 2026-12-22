@@ -1128,13 +1128,23 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
   std::vector<FixedSlotGlyphInput> glyphs;
   const bool source = usesSourceSlots(candidateWidth);
   if (source && justInfo.declPolicyState.currentGlyphs.empty()) {
-    // Analyze the original joining subwords once. GSUB can merge bases or
-    // split a single base into multiple glyphs without changing these slots.
+    // Keep one slot per source base. Glyph tests see the natural shape at
+    // that cluster, even when later feature writes change the glyph.
+    const bool needsGlyph = std::ranges::any_of(justInfo.catalog->facts, [](const auto& fact) {
+      return !fact.form.empty() || !fact.glyphNames.empty();
+    });
+    vector<const hb_glyph_info_t*> shaped;
+    if (needsGlyph) {
+      if (!justInfo.recognitionBuffer) throw std::runtime_error("source glyph facts require a measured line");
+      shaped = glyphsByCluster(justInfo.font, justInfo.recognitionBuffer, locations.size());
+    }
     glyphs.reserve(locations.size());
     for (int i = 0; i < static_cast<int>(locations.size()); ++i) {
       const auto& loc = locations[i];
       if (loc.wordIndex < 0) continue;
-      glyphs.push_back({.facts = glyphFacts({.sourceCharacter = lineTextInfo.lineText[i],
+      const auto name = needsGlyph && shaped[i] ? justInfo.layout->recognitionGlyphName(justInfo.font, shaped[i]->codepoint) : std::string{};
+      glyphs.push_back({.facts = glyphFacts({.glyphName = name,
+                                            .sourceCharacter = lineTextInfo.lineText[i],
                                             .firstInSubword = loc.firstInSubword,
                                             .lastInSubword = loc.lastInSubword}, *justInfo.catalog),
                         .wordIndex = loc.wordIndex, .subwordIndex = loc.subwordIndex,
