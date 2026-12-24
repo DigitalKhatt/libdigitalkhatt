@@ -250,6 +250,7 @@ void usage() {
       "  --report-sort MODE         severity (default) or priority; critical structural findings first\n"
       "  --only-changed / --all-findings  New/worsened plus structural, or all eligible findings\n"
       "  --line-spacing N           Baseline distance in font units\n"
+      "  --adaptive-interline / --no-adaptive-interline  Redistribute baseline spacing within text runs\n"
       "  --text-width N             Text width in font units\n"
       "  --page-width / --page-height N  Page geometry in font units\n"
       "  --left-margin / --right-margin N  Horizontal margins in font units\n"
@@ -383,6 +384,8 @@ int main(int argc,char** argv) {
       else if (arg=="--placement-data") placementData=value();
       else if (arg=="--review-words-file") reviewWordsFile=value();
       else if (arg=="--force") options.force=true;
+      else if (arg=="--adaptive-interline") options.interline.enabled=true;
+      else if (arg=="--no-adaptive-interline") options.interline.enabled=false;
       else if (arg=="--no-force") options.force=false;
       else if (arg=="--report") options.report=true;
       else if (arg=="--no-report") options.report=false;
@@ -516,6 +519,7 @@ int main(int argc,char** argv) {
     const double scale=(1<<OtLayout::SCALEBY)*options.emScale;
     const int width=options.textWidth<<OtLayout::SCALEBY;
     PlacementPipeline placement(layout,scale);
+    digitalkhatt::layout::AdaptiveInterline interline(layout);
     std::unique_ptr<digitalkhatt::pdf::MushafPdfWriter> mushaf;
     if (options.pdf) {
       digitalkhatt::pdf::MushafPdfWriter::Options pdfOptions;
@@ -549,6 +553,13 @@ int main(int argc,char** argv) {
       auto shaped=layout.justifyPage(scale,width,input,newFace,options.tajweed,HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,just,options.layout);
       newFace=false; finishMushafPage(shaped,text,p);
       if (shaped.size()!=text.size()) throw std::runtime_error("Wrong line count on page "+std::to_string(p));
+      if (options.interline.enabled) {
+        auto intervals = interline.apply(shaped, p, options.interline);
+        for (size_t i = 0; i < intervals.size(); ++i)
+          if (intervals[i].belowMinimum)
+            std::cerr << "Interline clearance below target on page " << p << ", lines "
+                      << i + 1 << " and " << i + 2 << '\n';
+      }
       const auto inputPlacements=placementData.empty()?std::vector<LineLayoutInfo>{}:shaped;
       const auto placementStarted=std::chrono::steady_clock::now();
       auto solved=placement.solve(shaped,options.xpbd,options.force,options.report);

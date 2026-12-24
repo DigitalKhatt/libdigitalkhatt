@@ -296,6 +296,7 @@ add_library(digitalkhatt_otlayout ${DIGITALKHATT_OTLAYOUT_LIB_TYPE}
   src/otlayout/Layout/GlyphVis.cpp
   src/otlayout/Layout/PlacementPipeline.cpp
   src/otlayout/Layout/SaveCollision.cpp
+  src/otlayout/Layout/AdaptiveInterline.cpp
   src/otlayout/Layout/MushafLayout.cpp
   src/otlayout/Layout/MushafRunOptions.cpp
   src/otlayout/Layout/Lookup.cpp
@@ -355,6 +356,10 @@ if(NOT EMSCRIPTEN)
   target_link_libraries(digitalkhatt_pdf PUBLIC digitalkhatt::otlayout PDFHummus::PDFWriter)
 
   if(BUILD_TESTING)
+    add_executable(digitalkhatt_test_interline tests/layout/AdaptiveInterlineTest.cpp)
+    target_link_libraries(digitalkhatt_test_interline PRIVATE digitalkhatt::otlayout)
+    add_test(NAME digitalkhatt.interline COMMAND digitalkhatt_test_interline)
+
     add_executable(digitalkhatt_test_lookup_list tests/otlayout/LookupListTest.cpp)
     target_link_libraries(digitalkhatt_test_lookup_list PRIVATE digitalkhatt::otlayout)
     add_test(NAME digitalkhatt.lookup_list COMMAND digitalkhatt_test_lookup_list)

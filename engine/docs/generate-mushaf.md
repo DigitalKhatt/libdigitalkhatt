@@ -29,8 +29,38 @@ build/tools/digitalkhatt_generate_mushaf \
 The default output is `mushaf.pdf` in the working directory. The CLI defaults
 Force to off unless a settings snapshot or `--force` enables XPBD. The editor
 saves Force per font when you click **Save Settings** and exports it as `force`
-in `mushaf.settings.json`. With Force off, positions remain
-the justified shaping output. Reports are optional and independent of Force.
+in `mushaf.settings.json`. With Force off, glyph offsets remain
+as shaped. Reports are optional and independent of Force.
+
+### Adaptive interline spacing
+
+Use `--adaptive-interline` to adjust baselines after justification and before
+optional XPBD placement. Use `--no-adaptive-interline` to override an enabled
+snapshot. The default is off. The portable settings accept this object.
+
+```json
+{
+  "interline": {
+    "enabled": true,
+    "preferredAdjustment": 35,
+    "normalLimit": 70,
+    "exceptionalLimit": 150,
+    "minimumGap": 15,
+    "preferredGap": 100
+  }
+}
+```
+
+All values use page font units. Each uninterrupted run of ordinary text
+keeps its first and last baselines. The opening spread, headings and basmalas
+remain fixed. The solver checks adjacent lines using glyph bounds, then
+measures nearby outlines. It shares the required change across other intervals
+in the run. The preferred adjustment applies to cosmetic changes. A gap below
+the minimum can use the normal limit, and larger adjustments up to the
+exceptional limit are reserved for reaching the minimum. The limit applies
+to each interval relative to its original spacing. The CLI warns about
+unresolved intervals. If Force is also enabled, its later glyph movements
+can change these clearances.
 
 The experimental lower-mark placement for `behshape.init` and all
 `behshape.init.*` variants is off by

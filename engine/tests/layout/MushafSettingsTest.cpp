@@ -26,6 +26,9 @@ template<class F> void rejects(F action, std::string_view setting) {
 void portableOverlays() {
   MushafRunOptions options;
   LegacySearchPadding legacy;
+  require(!options.interline.enabled, "Legacy settings must retain fixed spacing");
+  require(options.interline.exceptionalLimit == 150, "Default exceptional limit must be 150 FU");
+  readPortableSettings(options, R"({"interline":{"enabled":true,"exceptionalLimit":250}})", legacy);
   readPortableSettings(options, R"({
     "summaryLimit": 42, "report": true,
     "xpbd": {
@@ -59,6 +62,10 @@ void portableOverlays() {
   const auto json = writePortableSettings(options);
   MushafRunOptions roundTrip;
   readPortableSettings(roundTrip, json, legacy);
+  require(roundTrip.interline.enabled && roundTrip.interline.exceptionalLimit == 250 &&
+          roundTrip.interline.minimumGap == 15, "Interline options must round trip");
+  roundTrip.interline.minimumGap = 101;
+  rejects([&] { finalizeSolverSettings(roundTrip); }, "interline");
   require(roundTrip.summaryLimit == 0 && roundTrip.xpbd.toggles.reportViolations,
           "Export should synchronize both compatibility fields");
 }

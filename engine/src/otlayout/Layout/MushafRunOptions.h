@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include "OtLayout.h"
+#include "AdaptiveInterline.h"
 #include "digitalkhatt/justify/PageJustifier.h"
 #include "digitalkhatt/layout/OptParamValidation.h"
 
@@ -31,6 +32,7 @@ struct MushafRunOptions {
   int firstPage = 1, lastPage = 0;
   int summaryLimit = 1000;  // legacy alias of xpbd.reportMaxFindings in snapshots
   layout::OptParams xpbd;
+  layout::InterlineOptions interline;
 };
 
 // Apply a partial JSON overlay. Reuse legacyPadding across layers of the same

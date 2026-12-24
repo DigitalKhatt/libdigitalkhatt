@@ -132,6 +132,7 @@ void readPortableSettings(MushafRunOptions& options, std::string_view json,
 void finalizeSolverSettings(MushafRunOptions& options) {
   feayy::complex_chain::checkedOutputFormat(options.complexFormat);
   layout::validateOptParams(options.xpbd);
+  options.interline.validate();
   options.summaryLimit = options.xpbd.reportMaxFindings;
   options.xpbd.toggles.reportViolations = options.report;
 }
