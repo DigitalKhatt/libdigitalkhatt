@@ -45,24 +45,32 @@ struct GlyphParameterAssignment {
   bool additive = false;
 };
 
-hb_buffer_t* shape(TextString text, hb_font_t* font,
-                   std::span<const hb_feature_t> features,
-                   const FeatureJustificationLayout* layout = nullptr,
-                   const std::vector<GlyphParameterAssignment>& parameters = {}, bool dependentMarks = true, LineJustificationOperation operation = LineJustificationOperation::None);
+// The caller owns the returned HarfBuzz buffer.
+hb_buffer_t* shape(TextView text, hb_font_t* font, std::span<const hb_feature_t> features,
+                    const FeatureJustificationLayout* layout = nullptr,
+                    const std::vector<GlyphParameterAssignment>& parameters = {},
+                    bool dependentMarks = true, LineJustificationOperation operation = LineJustificationOperation::None);
 // Width measurement and glyph recognition use the provider's feature exclusions.
 // Final shaping always uses the full feature set.
-hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, std::vector<hb_feature_t> features, const FeatureJustificationLayout* layout = nullptr, const std::vector<GlyphParameterAssignment>& parameters = {});
+ShapingBuffer shapeForMeasurement(TextView text, hb_font_t* font, std::vector<hb_feature_t> features,
+                                  const FeatureJustificationLayout* layout = nullptr,
+                                  const std::vector<GlyphParameterAssignment>& parameters = {});
 double getBufferWidth(hb_buffer_t* buffer);
-double getWidth(const TextString& text, hb_font_t* font,
-                const std::vector<hb_feature_t>& features, const FeatureJustificationLayout* layout = nullptr);
+double getWidth(TextView text, hb_font_t* font, std::vector<hb_feature_t> features,
+                const FeatureJustificationLayout* layout = nullptr);
+double acceptedWordWidth(const LineTextInfo& line, JustInfo& info, int wordIndex);
 // shapedWord optionally receives the measurement buffer; this avoids
 // reshaping solely to recognize an accepted candidate.
-double getWordWidth(
-    const WordInfo& wordInfo,
-    const std::map<int, std::vector<TextFontFeatures>>& justResults,
-    hb_font_t* font, ShapingBuffer* shapedWord = nullptr, const FeatureJustificationLayout* layout = nullptr, std::span<const TextFontFeatures> globalFeatures = {}, const std::map<int, hb_codepoint_t>& substitutions = {}, const std::map<int, std::vector<TextFontFeatures>>& baseline = {});
+double getWordWidth(const WordInfo& word, const FeatureMap& assigned, hb_font_t* font,
+                    ShapingBuffer* shapedWord = nullptr, const FeatureJustificationLayout* layout = nullptr,
+                    std::span<const TextFontFeatures> globals = {}, const SubstitutionMap& substitutions = {},
+                    const FeatureMap& baseline = {});
 
-std::map<int, std::vector<TextFontFeatures>> resolvedJustificationFeatures(const JustInfo& info);
+FeatureMap resolvedJustificationFeatures(const JustInfo& info);
+double measureLineWidth(TextView text, const JustInfo& info, std::span<const TextFontFeatures> globals);
+
+// Probe the GSUB result before applying native axis assignments.
+ShapingBuffer shapeParameterProbe(const LineTextInfo& text, const JustInfo& info, std::string_view probe = {});
 
 // font must use scale 1; fontScale is the whole-line rendering transform.
 LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,

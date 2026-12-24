@@ -499,12 +499,16 @@ std::vector<ResolvedAttachmentSubstitution> resolveAttachmentSubstitutions(const
   return result;
 }
 
-CompiledJustificationCatalog compileJustificationCatalog(
-    const JustificationDfaSource& input, const GlyphAxisRegistry& axes) {
-  // Opportunities are the authoring model. Lower them once to the existing
-  // DFA/effect IR so matching, fixed steps and continuation share one engine.
-  auto source = input;
-  lowerActionArguments(source);
+namespace {
+
+using FactBits = std::unordered_map<std::string, std::uint64_t>;
+using RuleIds = std::unordered_map<std::string, JustificationRuleId>;
+using AttachmentIds = std::unordered_map<std::string, int>;
+using SelectionIds = std::unordered_map<std::string, JustificationSelectionId>;
+using Stages = std::map<std::string, std::vector<PolicyPhase>>;
+
+// Lower authoring syntax once. All allocators operate on the same rules and actions.
+void lowerOpportunities(JustificationDfaSource& source) {
   std::unordered_map<std::string, const DfaPatternSource*> patterns;
   for (const auto& pattern : source.patterns) {
     if (pattern.name.empty() || pattern.slots.empty()) throw std::invalid_argument("a named justification pattern requires a name and nonempty slots");
@@ -536,7 +540,11 @@ CompiledJustificationCatalog compileJustificationCatalog(
         if (!slot.fact.empty()) throw std::invalid_argument("opportunity " + opportunity.name + " combines named and inline slot facts");
         auto fact = *slot.inlineFact;
         fact.name.clear();
-        const auto found = std::find_if(source.facts.begin(), source.facts.end(), [&](auto other) { other.name.clear(); return other == fact; });
+        const auto found = std::find_if(source.facts.begin(), source.facts.end(), [&](const auto& other) {
+          return other.form == fact.form && other.sourceCharacters == fact.sourceCharacters &&
+                 other.position == fact.position && other.glyphSetRef == fact.glyphSetRef &&
+                 other.glyphNames == fact.glyphNames && other.alternatives == fact.alternatives;
+        });
         if (found != source.facts.end()) pattern.push_back(found->name);
         else {
           fact.name = "$inline." + opportunity.name + "." + std::to_string(source.facts.size() + 1);
@@ -557,22 +565,18 @@ CompiledJustificationCatalog compileJustificationCatalog(
     }
     source.actions.push_back({opportunity.name, std::move(action), opportunity.overflow, opportunity.minimumRemaining});
   }
-  if (source.name.empty()) {
-    throw std::invalid_argument("justification catalog has no name");
-  }
+}
 
-  CompiledJustificationCatalog result;
-  result.name = source.name;
-  result.facts = source.facts;
-  const bool usesDfaStages = !source.stages.empty();
-  if ((usesDfaStages && result.facts.empty()) || result.facts.size() > 64) {
+FactBits compileFacts(const JustificationDfaSource& source) {
+  const auto& facts = source.facts;
+  if ((!source.stages.empty() && facts.empty()) || facts.size() > 64) {
     throw std::invalid_argument(
         "declarative-policy catalogs with glyph stages require between 1 and 64 facts");
   }
 
-  std::unordered_map<std::string, std::uint64_t> factBits;
-  for (std::size_t index = 0; index < result.facts.size(); ++index) {
-    const auto& fact = result.facts[index];
+  FactBits factBits;
+  for (std::size_t index = 0; index < facts.size(); ++index) {
+    const auto& fact = facts[index];
     if (fact.name.empty())
       throw std::invalid_argument("a justification fact has no name");
     // Validate the discriminator vocabulary now rather than per glyph.
@@ -582,14 +586,18 @@ CompiledJustificationCatalog compileJustificationCatalog(
     }
   }
 
-  if (usesDfaStages && source.rules.empty())
+  return factBits;
+}
+
+RuleIds compileRules(const JustificationDfaSource& source, const FactBits& factBits, CompiledJustificationCatalog& result) {
+  if (!source.stages.empty() && source.rules.empty())
     throw std::invalid_argument("justification catalog has no rules");
   if (source.rules.size() >
       std::numeric_limits<JustificationRuleId>::max()) {
     throw std::invalid_argument("justification catalog has too many rules");
   }
 
-  std::unordered_map<std::string, JustificationRuleId> ruleIds;
+  RuleIds ruleIds;
   for (std::size_t index = 0; index < source.rules.size(); ++index) {
     const auto& rule = source.rules[index];
     const auto id = static_cast<JustificationRuleId>(index + 1);
@@ -614,8 +622,12 @@ CompiledJustificationCatalog compileJustificationCatalog(
     for (const auto& alternative : rule.alternatives) addPattern(alternative);
   }
 
-  // Attachments -------------------------------------------------------------
-  std::unordered_map<std::string, int> attachmentIds;
+  return ruleIds;
+}
+
+AttachmentIds compileAttachments(const JustificationDfaSource& source, const GlyphAxisRegistry& axes,
+                                 CompiledJustificationCatalog& result) {
+  AttachmentIds attachmentIds;
   for (const auto& attachment : source.attachments) {
     if (attachment.name.empty()) {
       throw std::invalid_argument("a justification attachment has no name");
@@ -725,7 +737,12 @@ CompiledJustificationCatalog compileJustificationCatalog(
     }
   }
 
-  // Action definitions ------------------------------------------------------
+  return attachmentIds;
+}
+
+void compileActions(const JustificationDfaSource& source, const GlyphAxisRegistry& axes,
+                    const FactBits& factBits, const RuleIds& ruleIds, const AttachmentIds& attachmentIds,
+                    CompiledJustificationCatalog& result) {
   std::unordered_map<std::string, JustAttributeId> attributeIds;
   const auto attributeId = [&](const std::string& tag) {
     // Native parameters are not truncated into OpenType feature tags.
@@ -973,15 +990,18 @@ CompiledJustificationCatalog compileJustificationCatalog(
       throw std::invalid_argument("justification rule " + name +
                                   " has no action");
   }
+}
 
-  if (usesDfaStages && source.selections.empty())
+SelectionIds compileSelections(const JustificationDfaSource& source, const RuleIds& ruleIds,
+                               CompiledJustificationCatalog& result) {
+  if (!source.stages.empty() && source.selections.empty())
     throw std::invalid_argument("justification catalog has no selections");
   if (source.selections.size() >
       std::numeric_limits<JustificationSelectionId>::max()) {
     throw std::invalid_argument("justification catalog has too many selections");
   }
 
-  std::unordered_map<std::string, JustificationSelectionId> selectionIds;
+  SelectionIds selectionIds;
   std::unordered_set<std::string> recordNames;
   for (std::size_t index = 0; index < source.selections.size(); ++index) {
     const auto& selection = source.selections[index];
@@ -1065,10 +1085,11 @@ CompiledJustificationCatalog compileJustificationCatalog(
     result.selections.push_back(std::move(compiled));
   }
 
-  if (source.linePolicy) result.linePolicy = compileLineJustificationPolicy(*source.linePolicy);
-  if (source.pagePolicy)
-    result.pagePolicy = compilePageJustificationPolicy(*source.pagePolicy);
+  return selectionIds;
+}
 
+Stages compileStages(const JustificationDfaSource& source, const SelectionIds& selectionIds,
+                     const CompiledJustificationCatalog& result) {
   const auto compilePhases = [&](const std::vector<DfaPhaseSource>& phases,
                                  const std::string& policyName) {
     std::vector<PolicyPhase> compiled;
@@ -1123,18 +1144,29 @@ CompiledJustificationCatalog compileJustificationCatalog(
     return compiled;
   };
 
-  std::map<std::string, std::vector<PolicyPhase>> stages;
+  Stages stages;
   for (const auto& stage : source.stages) {
     if (stage.name.empty()) throw std::invalid_argument("justification stage has no name");
     if (!stages.emplace(stage.name, compilePhases(stage.phases, stage.name)).second) throw std::invalid_argument("duplicate justification stage " + stage.name);
   }
 
-  const auto compileRecipeSteps = [&](const DfaLineRecipeSource& policy, bool stretch) {
-    std::vector<LinePolicyStep> compiled;
-    const std::string direction = stretch ? "stretch" : "shrink";
+  return stages;
+}
+
+void compileRecipes(std::span<const DfaLineRecipeSource> policies, bool stretch,
+                    const Stages& stages, CompiledJustificationCatalog& result) {
+  const std::string direction = stretch ? "stretch" : "shrink";
+  auto& recipes = stretch ? result.stretchPolicies : result.shrinkPolicies;
+  for (const auto& policy : policies) {
+    if (policy.name.empty()) throw std::invalid_argument(direction + " policy has no name");
+    if (policy.name == "none") throw std::invalid_argument(direction + " policy name none is reserved");
+    if (std::ranges::find(recipes, policy.name, &CompiledLineRecipe::name) != recipes.end())
+      throw std::invalid_argument("duplicate " + direction + " policy " + policy.name);
     if (policy.steps.empty()) throw std::invalid_argument("empty " + direction + " policy " + policy.name);
-    const auto widthMode = candidateWidthMode(policy.candidateWidth.value_or("advance"));
-    const bool sourceSlots = usesSourceSlots(widthMode);
+    CompiledLineRecipe recipe{.name = policy.name,
+                              .parameterQuantization = policy.parameterQuantization.value_or(kDefaultProportionalParameterQuantization),
+                              .candidateWidth = candidateWidthMode(policy.candidateWidth.value_or("advance"))};
+    const bool sourceSlots = usesSourceSlots(recipe.candidateWidth);
     if (sourceSlots) {
       const auto byGlyph = [](const auto& attachment) { return attachment.matchesFindGlyphs() || attachment.matchesSkipGlyphs(); };
       const auto usesLookup = [](const auto& self, const auto& effects) -> bool {
@@ -1165,33 +1197,35 @@ CompiledJustificationCatalog compileJustificationCatalog(
             }))
           throw std::invalid_argument("shrink stages require candidate_pool allocation");
       }
-      compiled.push_back(std::move(step));
+      recipe.steps.push_back(std::move(step));
     }
-    return compiled;
-  };
+    recipes.push_back(std::move(recipe));
+  }
+}
 
+}  // namespace
+
+CompiledJustificationCatalog compileJustificationCatalog(
+    const JustificationDfaSource& input, const GlyphAxisRegistry& axes) {
+  auto source = input;
+  lowerActionArguments(source);
+  lowerOpportunities(source);
+  if (source.name.empty()) throw std::invalid_argument("justification catalog has no name");
+
+  CompiledJustificationCatalog result;
+  result.name = source.name;
+  const auto factBits = compileFacts(source);
+  const auto ruleIds = compileRules(source, factBits, result);
+  const auto attachmentIds = compileAttachments(source, axes, result);
+  compileActions(source, axes, factBits, ruleIds, attachmentIds, result);
+  const auto selectionIds = compileSelections(source, ruleIds, result);
+  if (source.linePolicy) result.linePolicy = compileLineJustificationPolicy(*source.linePolicy);
+  if (source.pagePolicy) result.pagePolicy = compilePageJustificationPolicy(*source.pagePolicy);
+
+  const auto stages = compileStages(source, selectionIds, result);
   if (source.stretchPolicies.empty()) throw std::invalid_argument("justification catalog " + source.name + " has no stretch policy");
-  for (const auto& policy : source.stretchPolicies) {
-    if (policy.name.empty())
-      throw std::invalid_argument("stretch policy has no name");
-    if (policy.name == "none") throw std::invalid_argument("stretch policy name none is reserved");
-    if (result.stretchPolicyIndex(policy.name) >= 0)
-      throw std::invalid_argument("duplicate stretch policy " + policy.name);
-    result.stretchPolicies.push_back({.name = policy.name,
-                                      .parameterQuantization = policy.parameterQuantization.value_or(kDefaultProportionalParameterQuantization),
-                                      .candidateWidth = candidateWidthMode(policy.candidateWidth.value_or("advance")),
-                                      .steps = compileRecipeSteps(policy, true)});
-  }
-
-  for (const auto& policy : source.shrinkPolicies) {
-    if (policy.name.empty()) throw std::invalid_argument("shrink policy has no name");
-    if (policy.name == "none") throw std::invalid_argument("shrink policy name none is reserved");
-    if (result.shrinkPolicyIndex(policy.name) >= 0) throw std::invalid_argument("duplicate shrink policy " + policy.name);
-    result.shrinkPolicies.push_back({.name = policy.name,
-                                     .parameterQuantization = policy.parameterQuantization.value_or(kDefaultProportionalParameterQuantization),
-                                     .candidateWidth = candidateWidthMode(policy.candidateWidth.value_or("advance")),
-                                     .steps = compileRecipeSteps(policy, false)});
-  }
+  compileRecipes(source.stretchPolicies, true, stages, result);
+  compileRecipes(source.shrinkPolicies, false, stages, result);
 
   // Append the built-ins so declared recipes keep their indices.
   result.stretchPolicies.push_back({.name = "none"});
@@ -1204,6 +1238,7 @@ CompiledJustificationCatalog compileJustificationCatalog(
     if (result.linePolicy->shrinkPolicyIndex < 0) throw std::invalid_argument("linepolicy references undefined shrink policy " + result.linePolicy->shrinkPolicy);
   }
 
+  result.facts = std::move(source.facts);
   result.dfa = std::make_shared<const FixedSlotDfa>(result.rules);
   return result;
 }

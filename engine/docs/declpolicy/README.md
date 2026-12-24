@@ -30,8 +30,9 @@ for the standard regression run. Use `--stretch-policy` for explicit overrides.
 ### Source and glyph recognition
 
 Fixed-step policies can match original characters throughout a line.
-Both source modes also support `glyphs` and `form` tests on the natural
-shape of each source base. The engine reuses the measured line and matches
+Both source modes support `glyphs` and `form` tests on the natural shape
+of each source base, including tests in any `or` branch of a fact.
+The engine reuses the measured line and matches
 the glyph at the base's source cluster. A base with no glyph at its cluster
 keeps its character and position facts. Feature changes during stretching
 do not change the original matches. Attachments use characters and actions
@@ -54,23 +55,22 @@ different overlapping match.
   200-unit space up to 100 extra units in text and 200 around a verse
   before running two passes.
 
-Old Madina uses post-GSUB glyph recognition. Its data flow is as follows.
+Old Madina uses post-GSUB glyph recognition. The engine reads base facts
+and mark attachments together from the measured line. It matches each
+joining subword with the compiled DFA. Fixed steps and candidate pools
+share the same rules for required, forbidden and previously used positions.
+The default `staged_pool` policy distributes width across opportunities and
+can extend an accepted connection in a later stage.
 
-1. Shape a word normally to obtain post-GSUB glyph ids, names, GDEF classes,
-   forms, and source clusters.
-2. Convert base glyphs to font-specific facts.  For oldmadina these include
-   facts such as `BehFirst`, `FinalAscendant`, and `AlternateGroup1`.
-3. Run the compiled fixed-slot DFA independently on every joining subword.
-4. Filter and order the resulting opportunities using the Experimental2 policy
-   table.
-5. Ask the action backend to apply one candidate transactionally.  The current
-   compatibility backend writes bounded `cv01`, `cv02`, `cv03`, and
-   `cv10`-`cv19` values, reshapes the affected word, and commits only if it
-   improves the line without crossing its target width.
-6. Shape the final line normally, including GPOS.
+Word trials measure the starting width on first use. An accepted trial
+updates the width and, for glyph-based recognition, supplies the new word
+buffer. Rejected trials preserve the accepted state. A change to global
+features refreshes all affected words. Contextual trials instead track
+the width of the affected window and invalidate overlapping neighbors.
+Final shaping applies the selected changes to the complete line with GPOS.
 
-The authoring copy of the policy catalog now lives in
-`oldmadinafont/features.fea` as `table(justdfa) oldmadina.experimental2`:
+The following simplified example uses Old Madina's `fixed_steps` policy.
+The complete catalog is in `oldmadinafont/features.fea`.
 
 ```fea
 table(justdfa) oldmadina.experimental2 {

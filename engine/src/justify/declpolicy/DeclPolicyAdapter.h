@@ -20,8 +20,8 @@ double quantizeProportionalParameter(double value, double from, double to, unsig
 // Returns true when a candidate overflowed the line, which abandons it.
 bool applyDeclPolicyStage(const runtime::LineTextInfo& lineTextInfo, runtime::JustInfo& justInfo, std::span<const PolicyPhase> phases, unsigned parameterQuantization, CandidateWidthMode candidateWidth, std::string_view retainedStage = {}, StageContinuation continuation = {});
 
-// Builds a measured, immutable inventory for a future line-wide allocator.
-// It neither commits actions nor changes the current execution state.
+// Reuse recognized glyphs across candidate pools until an action is accepted.
+// Collecting candidates never commits features or records a selection.
 std::vector<JustificationCandidate> collectDeclPolicyStageCandidates(const runtime::LineTextInfo& lineTextInfo, runtime::JustInfo& justInfo, std::span<const PolicyPhase> phases);
 
 }  // namespace digitalkhatt::justify::decl

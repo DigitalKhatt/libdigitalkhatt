@@ -8,7 +8,7 @@
 #include <exception>
 #include <stdexcept>
 #include <iomanip>
-#include <set>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -19,31 +19,18 @@
 namespace digitalkhatt::justify::runtime {
 namespace {
 
-using std::map;
-using std::set;
 using std::vector;
 
-const TextString rightNoJoinLetters = u"آاٱأإدذرزوؤءة";
-const TextString dualJoinLetters = u"بتثجحخسشصضطظعغفقكلمنهيئى";
+constexpr TextView rightNoJoinLetters = u"آاٱأإدذرزوؤءة";
+constexpr TextView dualJoinLetters = u"بتثجحخسشصضطظعغفقكلمنهيئى";
 
-set<char16_t> bases{};
-
-void initBases() {
-  for (int i = 0; i < static_cast<int>(dualJoinLetters.size()); i++) {
-    bases.insert(dualJoinLetters.at(i));
-  }
-  for (int i = 0; i < static_cast<int>(rightNoJoinLetters.size()); i++) {
-    bases.insert(rightNoJoinLetters.at(i));
-  }
-}
-
-hb_segment_properties_t savedprops{
+const hb_segment_properties_t savedprops{
     HB_DIRECTION_RTL,
     HB_SCRIPT_ARABIC,
     hb_language_from_string("ar", strlen("ar")),
     0,
     0};
-std::map<std::string, int> tajweedNameToColor = {
+const std::map<std::string, std::uint32_t> tajweedNameToColor = {
     {"green", 0x00A650FF}, {"tafkim", 0x006694FF}, {"lgray", 0xB4B4B4FF}, {"lkalkala", 0x00ADEFFF}, {"red1", 0xC38A08FF}, {"red2", 0xF47216FF}, {"red3", 0xEC008CFF}, {"red4", 0x8C0000FF}};
 }  // namespace
 
@@ -85,18 +72,9 @@ bool hasShrinkFeatures(hb_face_t* face) {
   return false;
 }
 
-LineTextInfo analyzeLineForJust(TextString lineText, bool wordTokens) {
-  if (bases.size() == 0) {
-    initBases();
-  }
-
-  LineTextInfo lineTextInfo = {
-      .lineText = lineText,
-      .ayaSpaceIndexes = {},
-      .simpleSpaceIndexes = {},
-      .spaces = {},
-      .wordInfos = {}};
-
+LineTextInfo analyzeLineForJust(TextString text, bool wordTokens) {
+  LineTextInfo lineTextInfo{.lineText = std::move(text)};
+  const auto& lineText = lineTextInfo.lineText;
   lineTextInfo.wordInfos.push_back({});
   WordInfo* currentWord = &lineTextInfo.wordInfos.back();
   currentWord->startIndex = 0;
@@ -121,7 +99,8 @@ LineTextInfo analyzeLineForJust(TextString lineText, bool wordTokens) {
       currentWord->endIndex = i;
     } else {
       currentWord->text += qchar;
-      if (bases.find(qchar) != bases.end()) {
+      const bool endsJoin = contains(rightNoJoinLetters, qchar);
+      if (endsJoin || contains(dualJoinLetters, qchar)) {
         currentWord->baseText += qchar;
         currentWord->baseIndexes.push_back(i - currentWord->startIndex);
         // In tokenized text hamza terminates the run. In continuous text
@@ -132,7 +111,7 @@ LineTextInfo analyzeLineForJust(TextString lineText, bool wordTokens) {
         auto& subWord = currentWord->subwords.back();
         subWord.baseText += qchar;
         subWord.baseIndexes.push_back(i - currentWord->startIndex);
-        if (i < static_cast<int>(lineText.size()) - 1 && (wordTokens || qchar != U'ء') && contains(rightNoJoinLetters, qchar)) {
+        if (i < static_cast<int>(lineText.size()) - 1 && (wordTokens || qchar != U'ء') && endsJoin) {
           currentWord->subwords.push_back({.baseIndexes = {}, .baseText = u""});
         }
       }
@@ -154,12 +133,12 @@ static void substituteAttachment(hb_glyph_info_t& mark, GlyphAxisId changedAxis,
 // Attachments are resolved in logical character order, not buffer order (RTL
 // and mark reordering may reverse it). Stop at an undeclared intervening glyph;
 // never borrow a Fatha from the next base or across a word boundary.
-static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffer_t* buffer, const vector<hb_codepoint_t>& originals, const vector<GlyphParameters>& baselineParameters, const FeatureJustificationLayout& layout, LineJustificationOperation operation, bool deform) {
+static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffer_t* buffer, const vector<hb_codepoint_t>& originals, const vector<GlyphParameters>& baselineParameters, const FeatureJustificationLayout& layout, LineJustificationOperation operation) {
   const auto* catalog = layout.justificationCatalog();
   if (!catalog) return;
   const auto substitutions = layout.attachmentSubstitutions();
   vector<int> nextBases;
-  if (deform && std::any_of(catalog->attachments.begin(), catalog->attachments.end(), [&](const auto& attachment) { return attachment.appliesDuring(operation) && !attachment.growthConnection.empty(); })) {
+  if (std::any_of(catalog->attachments.begin(), catalog->attachments.end(), [&](const auto& attachment) { return attachment.appliesDuring(operation) && !attachment.growthConnection.empty(); })) {
     // Arabic GSUB is still in logical order here; HB reverses RTL glyphs
     // after GPOS. Use adjacency, not cluster sorting, so GSUB splits with
     // equal clusters retain their order. Marks/format controls are skipped.
@@ -191,7 +170,6 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
     // A contextual GSUB extension is not a justification response. Keep its
     // original identity unless an attachment actually changes its width axis.
     if (hb_ot_layout_get_glyph_class(hb_font_get_face(font), info.codepoint) == HB_OT_LAYOUT_GLYPH_CLASS_MARK) continue;
-    if (!deform) continue;
     const auto parameters = layout.glyphParameters(info, 0, 0);
     const auto baseName = layout.recognitionGlyphName(font, info.codepoint);
     for (const auto& attachment : catalog->attachments) {
@@ -367,7 +345,7 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
   hb_shape_plan_destroy(plan);
 }
 
-hb_buffer_t* shape(TextString text, hb_font_t* font, std::span<const hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
+hb_buffer_t* shape(TextView text, hb_font_t* font, std::span<const hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
   ShapingBuffer owner(hb_buffer_create());
   auto* buffer = owner.get();
 
@@ -437,7 +415,7 @@ hb_buffer_t* shape(TextString text, hb_font_t* font, std::span<const hb_feature_
             if (attachmentMark && (value != previousValue || parameter.substitute != static_cast<hb_codepoint_t>(-1))) substituteAttachment(*target, parameter.axis, *context.layout, substitutions);
           }
         }
-        if (context.dependentMarks) applyAttachments(context.text, font, buffer, originals, baselineParameters, *context.layout, context.operation, true);
+        if (context.dependentMarks) applyAttachments(context.text, font, buffer, originals, baselineParameters, *context.layout, context.operation);
       } catch (...) { context.error = std::current_exception(); }
     }, &context, nullptr);
   }
@@ -467,62 +445,100 @@ static std::span<const hb_feature_t> measurementFeatures(vector<hb_feature_t>& t
   return trial;
 }
 
-hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
-  return shape(std::move(text), font, measurementFeatures(features, layout), layout, parameters, false);
+ShapingBuffer shapeForMeasurement(TextView text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
+  return ShapingBuffer(shape(text, font, measurementFeatures(features, layout), layout, parameters, false));
 }
 
-double getWidth(const TextString& text, hb_font_t* font, const vector<hb_feature_t>& features, const FeatureJustificationLayout* layout) {
-  auto buffer = shapeForMeasurement(text, font, features, layout);
-  const auto totalWidth = getBufferWidth(buffer);
-  hb_buffer_destroy(buffer);
-  return totalWidth;
+double getWidth(TextView text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout) {
+  auto buffer = shapeForMeasurement(text, font, std::move(features), layout);
+  return getBufferWidth(buffer.get());
 }
-static hb_feature_t characterFeature(const TextFontFeatures& feature, unsigned cluster) {
-  return {hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())),
+
+namespace {
+
+hb_feature_t characterFeature(const TextFontFeatures& feature, unsigned cluster) {
+  return {hb_tag_from_string(feature.name.data(), feature.name.size()),
           static_cast<uint32_t>(feature.value), cluster, cluster + 1};
 }
 
-double getWordWidth(const WordInfo& word, const map<int, vector<TextFontFeatures>>& justResults,
-                    hb_font_t* font, ShapingBuffer* shapedText, const FeatureJustificationLayout* layout, std::span<const TextFontFeatures> globalFeatures, const map<int, hb_codepoint_t>& substitutions, const map<int, vector<TextFontFeatures>>& baseline) {
-  vector<hb_feature_t> features{};
+// All shaping paths replay global features and direct substitutions first.
+// HarfBuzz sees character offsets relative to the text being shaped.
+struct ShapingInputs {
+  vector<hb_feature_t> features;
   vector<GlyphParameterAssignment> parameters;
-  const auto& text = word.text;
-  const int startIndex = word.startIndex;
-  const int endIndex = word.endIndex + 1;
 
-  for (const auto& feature : globalFeatures) {
-    features.push_back({hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())), static_cast<uint32_t>(feature.value), 0u, static_cast<unsigned int>(-1)});
+  ShapingInputs(std::span<const TextFontFeatures> globals, const SubstitutionMap& substitutions,
+                int start = 0, int end = std::numeric_limits<int>::max()) {
+    features.reserve(globals.size());
+    for (const auto& feature : globals)
+      features.push_back({hb_tag_from_string(feature.name.data(), feature.name.size()),
+                          static_cast<uint32_t>(feature.value), HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
+    for (auto it = substitutions.lower_bound(start); it != substitutions.end() && it->first < end; ++it)
+      parameters.push_back({static_cast<unsigned>(it->first - start), NoGlyphAxis, 0, it->second});
   }
 
-  for (const auto& [cluster, substitute] : substitutions) {
-    if (cluster < startIndex || cluster >= endIndex) continue;
-    parameters.push_back({static_cast<unsigned>(cluster - startIndex), NoGlyphAxis, 0, substitute});
+  void add(unsigned cluster, const TextFontFeatures& feature) {
+    if (feature.axis == NoGlyphAxis)
+      features.push_back(characterFeature(feature, cluster));
+    else
+      parameters.push_back({.cluster = cluster, .axis = feature.axis, .value = feature.value, .additive = feature.additive});
   }
+};
 
-  for (int i = startIndex; i < endIndex; i++) {
-    if (const auto seed = baseline.find(i); seed != baseline.end()) {
-      for (const auto& value : seed->second) parameters.push_back({static_cast<unsigned>(i - startIndex), value.axis, value.value, static_cast<hb_codepoint_t>(-1), value.additive});
-    }
-    auto justInfo = justResults.find(i);
-    if (justInfo != justResults.end()) {
-      for (auto& feat : justInfo->second) {
-        if (feat.axis != NoGlyphAxis) {
-          parameters.push_back({static_cast<unsigned>(i - startIndex), feat.axis, static_cast<double>(feat.value), static_cast<hb_codepoint_t>(-1), feat.additive});
-          continue;
-        }
-        features.push_back(characterFeature(feat, static_cast<unsigned>(i - startIndex)));
-      }
-    }
+}  // namespace
+
+ShapingBuffer shapeParameterProbe(const LineTextInfo& text, const JustInfo& info, std::string_view probe) {
+  ShapingInputs inputs(info.globalFeatures, info.substitutions);
+  for (const auto& [site, values] : info.fontFeatures)
+    for (const auto& value : values)
+      if (value.axis == NoGlyphAxis) inputs.add(site, value);
+  if (!probe.empty())
+    inputs.features.push_back({hb_tag_from_string(probe.data(), probe.size()), 1u, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
+  return shapeForMeasurement(text.lineText, info.font, std::move(inputs.features), info.layout, inputs.parameters);
+}
+
+double measureLineWidth(TextView text, const JustInfo& info, std::span<const TextFontFeatures> globals) {
+  // Replaying the whole line keeps contextual spacing between words.
+  ShapingInputs inputs(globals, info.substitutions);
+  const auto add = [&](const FeatureMap& assignments) {
+    for (const auto& [site, values] : assignments)
+      for (const auto& value : values) inputs.add(site, value);
+  };
+  if (info.baselineFeatures.empty()) add(info.fontFeatures);
+  else add(resolvedJustificationFeatures(info));
+  auto buffer = shapeForMeasurement(text, info.font, std::move(inputs.features), info.layout, inputs.parameters);
+  return getBufferWidth(buffer.get());
+}
+
+double getWordWidth(const WordInfo& word, const FeatureMap& assigned, hb_font_t* font,
+                    ShapingBuffer* shapedWord, const FeatureJustificationLayout* layout,
+                    std::span<const TextFontFeatures> globals, const SubstitutionMap& substitutions,
+                    const FeatureMap& baseline) {
+  ShapingInputs inputs(globals, substitutions, word.startIndex, word.endIndex + 1);
+  for (int site = word.startIndex; site <= word.endIndex; ++site) {
+    const auto cluster = static_cast<unsigned>(site - word.startIndex);
+    if (const auto seed = baseline.find(site); seed != baseline.end())
+      for (const auto& value : seed->second) inputs.add(cluster, value);
+    if (const auto current = assigned.find(site); current != assigned.end())
+      for (const auto& value : current->second) inputs.add(cluster, value);
   }
+  auto buffer = shapeForMeasurement(word.text, font, std::move(inputs.features), layout, inputs.parameters);
+  const auto width = getBufferWidth(buffer.get());
+  if (shapedWord) *shapedWord = std::move(buffer);
+  return width;
+}
 
-  ShapingBuffer buffer(shapeForMeasurement(text, font, std::move(features), layout, parameters));
-  const auto totalWidth = getBufferWidth(buffer.get());
-  if (shapedText) *shapedText = std::move(buffer);
-  return totalWidth;
+double acceptedWordWidth(const LineTextInfo& line, JustInfo& info, int wordIndex) {
+  auto& width = info.layoutResult.at(wordIndex).acceptedWidth;
+  if (!width) {
+    width = getWordWidth(line.wordInfos.at(wordIndex), info.fontFeatures, info.font, nullptr,
+                         info.layout, info.globalFeatures, info.substitutions, info.baselineFeatures);
+  }
+  return *width;
 }
 
 static double stretchWidth(TextView line, const StretchWindow& window, const JustInfo& info,
-                           const map<int, vector<TextFontFeatures>>& assigned) {
+                           const FeatureMap& assigned) {
   vector<hb_feature_t> features;
   for (auto it = assigned.lower_bound(window.startIndex); it != assigned.end() && it->first < window.endIndex; ++it)
     for (const auto& feature : it->second)
@@ -554,9 +570,8 @@ std::vector<StretchWindow> stretchWindows(const std::vector<WordInfo>& words) {
   return windows;
 }
 
-AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo, const map<int, vector<TextFontFeatures>>& newFeatures,
-                               bool retainGlyphs, const map<int, hb_codepoint_t>* newSubstitutions, bool shrinking) {
-  auto& layout = justInfo.layoutResult[wordIndex];
+AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo, const FeatureMap& newFeatures,
+                               bool retainGlyphs, const SubstitutionMap* newSubstitutions, bool shrinking) {
   const auto& wordInfo = lineTextInfo.wordInfos[wordIndex];
   auto& windows = justInfo.stretchWindows;
   auto* window = windows.empty() ? nullptr : &windows[wordIndex];
@@ -570,7 +585,7 @@ AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, 
     previousWidth = *window->acceptedWidth;
     newWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo, newFeatures);
   } else {
-    previousWidth = layout.parWidth;
+    previousWidth = acceptedWordWidth(lineTextInfo, justInfo, wordIndex);
     newWidth = getWordWidth(wordInfo, newFeatures, justInfo.font, retainGlyphs ? &candidate : nullptr, justInfo.layout, justInfo.globalFeatures, substitutions, justInfo.baselineFeatures);
   }
   const double diff = newWidth - previousWidth;
@@ -593,7 +608,7 @@ AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, 
       if (wordIndex > 0) invalidate(windows[wordIndex - 1]);
       if (wordIndex + 1 < static_cast<int>(windows.size())) invalidate(windows[wordIndex + 1]);
     } else {
-      layout.parWidth = newWidth;
+      justInfo.layoutResult[wordIndex].acceptedWidth = newWidth;
     }
     justInfo.fontFeatures = newFeatures;
     if (newSubstitutions != nullptr) justInfo.substitutions = *newSubstitutions;
@@ -609,7 +624,7 @@ AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, 
   }
 }
 
-map<int, vector<TextFontFeatures>> resolvedJustificationFeatures(const JustInfo& info) {
+FeatureMap resolvedJustificationFeatures(const JustInfo& info) {
   auto result = info.baselineFeatures;
   for (const auto& [site, features] : info.fontFeatures) {
     auto& values = result[site];
@@ -624,44 +639,19 @@ map<int, vector<TextFontFeatures>> resolvedJustificationFeatures(const JustInfo&
 LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
                          const LineTextInfo& lineTextInfo, const JustResultByLine& justResult, bool tajweedColor, double fontScale, hb_font_t* font,
                          int& currentyPos, digitalkhatt::TajweedMap& tajweedResult) {
-  vector<hb_feature_t> features{};
-  vector<GlyphParameterAssignment> parameters;
-
-  for (auto& feat : justResult.globalFeatures) {
-    features.push_back({hb_tag_from_string(feat.name.c_str(), static_cast<int>(feat.name.size())),
-                        (uint32_t)feat.value,
-                        (unsigned int)0,
-                        (unsigned int)-1});
+  ShapingInputs inputs(justResult.globalFeatures, justResult.substitutions);
+  for (const auto& [site, values] : justResult.fontFeatures) {
+    if (lineTextInfo.spaces.contains(site)) continue;
+    for (const auto& value : values) inputs.add(site, value);
   }
+  ShapingBuffer buffer(shape(lineTextInfo.lineText, font, inputs.features, &layout, inputs.parameters, true, justResult.operation));
 
-  for (const auto& [cluster, substitute] : justResult.substitutions) parameters.push_back({static_cast<unsigned>(cluster), NoGlyphAxis, 0, substitute});
-
-  for (auto& wordInfo : lineTextInfo.wordInfos) {
-    for (int i = wordInfo.startIndex; i <= wordInfo.endIndex; i++) {
-      auto justInfo = justResult.fontFeatures.find(i);
-      if (justInfo != justResult.fontFeatures.end()) {
-        for (auto& feat : justInfo->second) {
-          if (feat.axis != NoGlyphAxis) {
-            parameters.push_back({static_cast<unsigned>(i), feat.axis, static_cast<double>(feat.value), static_cast<hb_codepoint_t>(-1), feat.additive});
-            continue;
-          }
-          features.push_back({hb_tag_from_string(feat.name.c_str(), static_cast<int>(feat.name.size())),
-                              (uint32_t)feat.value,
-                              (unsigned int)(i),
-                              (unsigned int)(i + 1)});
-        }
-      }
-    }
-  }
-
-  auto buffer = shape(lineTextInfo.lineText, font, features, &layout, parameters, true, justResult.operation);
-
-  unsigned int glyph_count;
-
-  hb_glyph_info_t* glyph_info = hb_buffer_get_glyph_infos(buffer, &glyph_count);
-  hb_glyph_position_t* glyph_pos = hb_buffer_get_glyph_positions(buffer, &glyph_count);
+  unsigned glyph_count;
+  const auto* glyph_info = hb_buffer_get_glyph_infos(buffer.get(), &glyph_count);
+  const auto* glyph_pos = hb_buffer_get_glyph_positions(buffer.get(), &glyph_count);
 
   LineLayoutInfo lineLayout;
+  lineLayout.glyphs.reserve(glyph_count);
   std::vector<std::size_t> stretchSpaceIndices;
   if (justResult.minimumStretchSpacing) stretchSpaceIndices.reserve(lineTextInfo.spaces.size());
   int currentlineWidth = 0;
@@ -669,7 +659,7 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
   double spaceAdjustmentRemainder = 0.0;
 
   for (int i = glyph_count - 1; i >= 0; i--) {
-    GlyphLayoutInfo glyphLayout;
+    auto& glyphLayout = lineLayout.glyphs.emplace_back();
 
     const auto tatweels = font->glyph_tatweels(glyph_info[i]);
     const auto provenance = font->glyph_positioning(glyph_info[i]);
@@ -684,30 +674,14 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
     glyphLayout.lookup_index = provenance.lookup_index;
     if (tajweedColor) {
       auto color = tajweedResult.find(glyphLayout.cluster);
+      // A CGJ can share the next mark's cluster (page 282, line 14).
+      if (color == tajweedResult.end() && i > 0 && lineTextInfo.lineText[glyphLayout.cluster] == u'\u034F' &&
+          glyph_info[i - 1].cluster > glyph_info[i].cluster + 1)
+        color = tajweedResult.find(glyphLayout.cluster + 1);
       if (color != tajweedResult.end()) {
-        glyphLayout.color = tajweedNameToColor[color->second];
-      } else if (lineTextInfo.lineText[glyphLayout.cluster] == u'\u034F') {
-        auto nextIndex = i - 1;
-        auto nextCluster = glyph_info[nextIndex].cluster;
-        auto currCluster = glyphLayout.cluster + 1;
-        if (nextCluster > static_cast<uint32_t>(currCluster)) {
-          auto color = tajweedResult.find(currCluster);
-          if (color != tajweedResult.end()) {
-            // happens only in لِيَسُ͏ࣳٓـٔ͏ُوا۟ page 282 line 14
-            // console.log(`cgi***************************************************************Page ${this.pageIndex + 1} Line ${lineIndex + 1}`)
-            glyphLayout.color = tajweedNameToColor[color->second];
-          }
-          /* debug
-          if (nextCluster - currCluster > 1 && lineText[glyph.Cluster + 2] !== "\u034Fu") {
-            console.log(`nextCluster - currCluster > 1**********************************************************Page ${this.pageIndex + 1} Line ${lineIndex + 1}`)
-          }*/
-        } /*else {
-          // happens only for فَٱدَّٰرَٰ͏ْٔتُمْ page 11 line 5 no tajweed coloring so it is OK
-          //console.log(`nextCluster<=currCluster**********************************************************Page ${this.pageIndex + 1} Line ${lineIndex + 1}`)
-        }  */
+        const auto found = tajweedNameToColor.find(color->second);
+        if (found != tajweedNameToColor.end()) glyphLayout.color = found->second;
       }
-    } else {
-      glyphLayout.color = 0;
     }
     glyphLayout.subtable_index = provenance.subtable_index;
     glyphLayout.base_codepoint = provenance.base_codepoint;
@@ -717,7 +691,7 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
 
     if (justResult.minimumStretchSpacing) {
       if (lineTextInfo.spaces.contains(glyphLayout.cluster)) {
-        stretchSpaceIndices.push_back(lineLayout.glyphs.size());
+        stretchSpaceIndices.push_back(lineLayout.glyphs.size() - 1);
         glyphLayout.x_advance = 0; // Assign this space after measuring the shaped words.
       }
     } else if (!justResult.preserveShapedSpaces) {
@@ -744,8 +718,6 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
     }
 
     currentlineWidth += glyphLayout.x_advance;
-
-    lineLayout.glyphs.push_back(glyphLayout);
   }
 
   if (!stretchSpaceIndices.empty()) {
@@ -771,8 +743,6 @@ LineLayoutInfo shapeLine(FeatureJustificationLayout& layout, int lineWidth,
   lineLayout.overfull = lineLayout.renderedOverflow();
 
   currentyPos = currentyPos + (layout.interLineSpacing() << layout.scaleBy());
-
-  hb_buffer_destroy(buffer);
 
   return lineLayout;
 }

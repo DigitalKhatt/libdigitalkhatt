@@ -57,7 +57,8 @@ struct SubWordCharIndex {
 };
 
 struct LayoutResult {
-  double parWidth;
+  // A word that never reaches a width trial needs no independent shape.
+  std::optional<double> acceptedWidth;
   std::map<StretchType, SubWordCharIndex> appliedKashidas;
 };
 
@@ -99,16 +100,19 @@ struct TextFontFeatures {
   bool operator==(const TextFontFeatures&) const = default;
 };
 
+using FeatureMap = std::map<int, std::vector<TextFontFeatures>>;
+using SubstitutionMap = std::map<int, hb_codepoint_t>;
+
 struct JustResultByLine {
 #ifdef DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
   float sclxAxis = 0;
 #endif
   std::vector<TextFontFeatures> globalFeatures = {};
   /* FontFeatures by character index in the line */
-  std::map<int, std::vector<TextFontFeatures>> fontFeatures = {};
+  FeatureMap fontFeatures = {};
   // Direct glyph replacements selected by native justification actions.
   // Native parameters remain in fontFeatures and compose with these glyphs.
-  std::map<int, hb_codepoint_t> substitutions = {};
+  SubstitutionMap substitutions = {};
   double simpleSpacing;
   double ayaSpacing;
   double xScale;
@@ -137,11 +141,11 @@ struct StageOpportunity {
 };
 
 struct JustInfo {
-  std::map<int, std::vector<TextFontFeatures>> fontFeatures = {};
+  FeatureMap fontFeatures = {};
   // Initial connection spacing is a separate layer, not an accepted action.
   // Reads/guards observe fontFeatures; shaping applies these defaults first.
-  std::map<int, std::vector<TextFontFeatures>> baselineFeatures = {};
-  std::map<int, hb_codepoint_t> substitutions = {};
+  FeatureMap baselineFeatures = {};
+  SubstitutionMap substitutions = {};
   std::vector<TextFontFeatures> globalFeatures;
   double desiredWidth;
   double textLineWidth;
@@ -178,9 +182,9 @@ struct JustInfo {
 // Defined in JustificationShaping.cpp.
 AppliedResult tryApplyFeatures(
     int wordIndex, const LineTextInfo& lineTextInfo, JustInfo& justInfo,
-    const std::map<int, std::vector<TextFontFeatures>>& newFeatures,
+    const FeatureMap& newFeatures,
     bool retainGlyphs = false,
-    const std::map<int, hb_codepoint_t>* newSubstitutions = nullptr,
+    const SubstitutionMap* newSubstitutions = nullptr,
     bool shrinking = false);
 
 }  // namespace digitalkhatt::justify::runtime

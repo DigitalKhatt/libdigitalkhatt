@@ -83,14 +83,10 @@ target_link_libraries(digitalkhatt_core PRIVATE pcre2-16-static Clipper2::Clippe
 
 
 # ---------------------------------------------------------------------------
-# digitalkhatt_justify — Qt-free page-justification algorithm
+# digitalkhatt_justify — declarative page and line justification
 #
-# The kashida/alternate-glyph stretching algorithm (ported from
-# src/Layout/just_features.cpp). Only depends on HarfBuzz (hb_font_t/hb_buffer_t,
-# including the project's custom fork fields) and digitalkhatt_core (PCRE2-16
-# regex, Tajweed coloring) — no Qt, no Font/GlyphVis/OtLayout. This is linked
-# directly into the main (Qt) app via a small adapter in src/Layout/just_features.cpp,
-# and also used by the Qt-free digitalkhatt_layout port below.
+# Native and OpenType providers supply fonts and glyph information through
+# FeatureJustificationLayout. The policy engine depends only on HarfBuzz and core.
 # ---------------------------------------------------------------------------
 
 option(DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
@@ -99,6 +95,7 @@ option(DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
 add_library(digitalkhatt_justify
   src/justify/declpolicy/FixedSlotDfa.cpp
   src/justify/declpolicy/DeclPolicyJustifier.cpp
+  src/justify/declpolicy/SelectionRecords.h
   src/justify/declpolicy/DeclPolicyPageJustifier.cpp
   src/justify/declpolicy/DeclPolicyAdapter.cpp
   src/justify/declpolicy/JustificationActionEvaluator.cpp
@@ -124,29 +121,23 @@ if(BUILD_TESTING)
   target_compile_features(digitalkhatt_test_madina_basmala PRIVATE cxx_std_17)
   add_test(NAME digitalkhatt.madina_basmala COMMAND digitalkhatt_test_madina_basmala)
 
-  add_executable(digitalkhatt_test_decl_policy
-    tests/declpolicy/DeclPolicyTest.cpp
-  )
-  target_compile_features(digitalkhatt_test_decl_policy PRIVATE cxx_std_20)
-  target_link_libraries(digitalkhatt_test_decl_policy PRIVATE digitalkhatt_justify)
-  add_test(NAME digitalkhatt.decl_policy COMMAND digitalkhatt_test_decl_policy)
+  function(digitalkhatt_justification_test name source)
+    set(target digitalkhatt_test_${name})
+    add_executable(${target} tests/${source})
+    target_link_libraries(${target} PRIVATE digitalkhatt_justify)
+    if(EMSCRIPTEN)
+      # Invalid-policy tests catch exceptions. Keep this local to test binaries.
+      target_compile_options(${target} PRIVATE -fexceptions)
+      target_link_options(${target} PRIVATE -fexceptions)
+    endif()
+    add_test(NAME digitalkhatt.${name} COMMAND ${target})
+  endfunction()
 
-  add_executable(digitalkhatt_test_line_policy tests/declpolicy/JustificationLinePolicyTest.cpp)
-  target_compile_features(digitalkhatt_test_line_policy PRIVATE cxx_std_20)
-  target_link_libraries(digitalkhatt_test_line_policy PRIVATE digitalkhatt_justify)
-  add_test(NAME digitalkhatt.line_policy COMMAND digitalkhatt_test_line_policy)
-  add_executable(digitalkhatt_test_page_policy tests/declpolicy/JustificationPagePolicyTest.cpp)
-  target_compile_features(digitalkhatt_test_page_policy PRIVATE cxx_std_20)
-  target_link_libraries(digitalkhatt_test_page_policy PRIVATE digitalkhatt_justify)
-  add_test(NAME digitalkhatt.page_policy COMMAND digitalkhatt_test_page_policy)
-
-  add_executable(digitalkhatt_test_measurement_features tests/justify/MeasurementFeaturesTest.cpp)
-  target_link_libraries(digitalkhatt_test_measurement_features PRIVATE digitalkhatt_justify)
-  add_test(NAME digitalkhatt.measurement_features COMMAND digitalkhatt_test_measurement_features)
-
-  add_executable(digitalkhatt_test_shrink_features tests/justify/ShrinkFeaturesTest.cpp)
-  target_link_libraries(digitalkhatt_test_shrink_features PRIVATE digitalkhatt_justify)
-  add_test(NAME digitalkhatt.shrink_features COMMAND digitalkhatt_test_shrink_features)
+  digitalkhatt_justification_test(decl_policy declpolicy/DeclPolicyTest.cpp)
+  digitalkhatt_justification_test(line_policy declpolicy/JustificationLinePolicyTest.cpp)
+  digitalkhatt_justification_test(page_policy declpolicy/JustificationPagePolicyTest.cpp)
+  digitalkhatt_justification_test(measurement_features justify/MeasurementFeaturesTest.cpp)
+  digitalkhatt_justification_test(shrink_features justify/ShrinkFeaturesTest.cpp)
 endif()
 
 

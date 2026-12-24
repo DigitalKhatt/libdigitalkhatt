@@ -32,13 +32,13 @@ using runtime::shapeForMeasurement;
 using runtime::shapeLine;
 using std::vector;
 
-constexpr int FONTSIZE = runtime::kFontSize;
-
 // Shaping and glyph staging stay behind a narrow backend; all line-level
 // choices (branch precedence, step order, limits and feature tags) are data.
 class ShapingLineBackend final : public decl::LineJustificationBackend {
  public:
-  ShapingLineBackend(const LineTextInfo& text, JustInfo& info, FeatureJustificationLayout& layout, unsigned parameterQuantization, CandidateWidthMode candidateWidth) : text_(text), info_(info), layout_(layout), parameterQuantization_(parameterQuantization), candidateWidth_(candidateWidth), measuredWidths_{{{}, info.textLineWidth}} {}
+  ShapingLineBackend(const LineTextInfo& text, JustInfo& info, const CompiledLineRecipe& recipe)
+      : text_(text), info_(info), recipe_(recipe), measuredWidths_{{{}, info.textLineWidth}} {}
+
   double measure(const vector<runtime::TextFontFeatures>& candidateFeatures, const vector<runtime::TextFontFeatures>& currentFeatures, double currentWidth) override {
     // A font may ship a standard shrink recipe before enabling its lookups.
     // Skip only the known sk01..sk20 tags, preserving the step's spacing policy.
@@ -48,42 +48,20 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
     return currentWidth + measureCached(candidateFeatures) - measureCached(currentFeatures);
   }
   double applyStage(const LinePolicyStep& step, const vector<runtime::TextFontFeatures>& globalFeatures, double currentWidth, bool retainOpportunities) override {
-    if (usesSourceSlots(candidateWidth_) && info_.layoutResult.empty()) {
+    if (recipe_.candidateWidth == CandidateWidthMode::SourceContext) {
+      if (info_.stretchWindows.empty()) info_.stretchWindows = runtime::stretchWindows(text_.wordInfos);
+    } else if (info_.layoutResult.empty()) {
       info_.layoutResult.resize(text_.wordInfos.size());
-      if (candidateWidth_ == CandidateWidthMode::SourceContext)
-        info_.stretchWindows = runtime::stretchWindows(text_.wordInfos);
-      else
-        for (std::size_t i = 0; i < text_.wordInfos.size(); ++i)
-          info_.layoutResult[i].parWidth = getWidth(text_.wordInfos[i].text, info_.font, {}, &layout_);
     }
     measuredWidths_.clear();
     synchronizeGlobalFeatures(globalFeatures);
     info_.textLineWidth = currentWidth;
-    decl::applyDeclPolicyStage(text_, info_, step.phases, parameterQuantization_, candidateWidth_, retainOpportunities ? step.stage : std::string_view{}, step.continuation);
+    decl::applyDeclPolicyStage(text_, info_, step.phases, recipe_.parameterQuantization, recipe_.candidateWidth,
+                               retainOpportunities ? step.stage : std::string_view{}, step.continuation);
     return info_.textLineWidth;
   }
 
  private:
-  runtime::ShapingBuffer shapeWithFeatures(const vector<runtime::TextFontFeatures>& globalFeatures) const {
-    vector<hb_feature_t> features;
-    vector<runtime::GlyphParameterAssignment> parameters;
-    for (const auto& feature : globalFeatures)
-      features.push_back({hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())),
-                          static_cast<std::uint32_t>(feature.value), 0u, static_cast<unsigned int>(-1)});
-    for (const auto& [cluster, substitute] : info_.substitutions)
-      parameters.push_back({static_cast<unsigned>(cluster), NoGlyphAxis, 0, substitute});
-    for (const auto& [cluster, values] : runtime::resolvedJustificationFeatures(info_)) {
-      for (const auto& value : values) {
-        if (value.axis != NoGlyphAxis)
-          parameters.push_back({static_cast<unsigned>(cluster), value.axis, value.value, static_cast<hb_codepoint_t>(-1), value.additive});
-        else
-          features.push_back({hb_tag_from_string(value.name.c_str(), static_cast<int>(value.name.size())),
-                              static_cast<std::uint32_t>(value.value), static_cast<unsigned>(cluster), static_cast<unsigned>(cluster + 1)});
-      }
-    }
-    return runtime::ShapingBuffer(shapeForMeasurement(text_.lineText, info_.font, features, &layout_, parameters));
-  }
-
   void synchronizeGlobalFeatures(const vector<runtime::TextFontFeatures>& globalFeatures) {
     if (info_.globalFeatures == globalFeatures) return;
     info_.globalFeatures = globalFeatures;
@@ -93,33 +71,20 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
     info_.acceptedWordBuffers.resize(text_.wordInfos.size());
     for (std::size_t wordIndex = 0; wordIndex < text_.wordInfos.size(); ++wordIndex) {
       auto& wordBuffer = info_.acceptedWordBuffers[wordIndex];
-      info_.layoutResult[wordIndex].parWidth = getWordWidth(text_.wordInfos[wordIndex], info_.fontFeatures, info_.font, &wordBuffer, info_.layout, info_.globalFeatures, info_.substitutions, info_.baselineFeatures);
+      info_.layoutResult[wordIndex].acceptedWidth = getWordWidth(text_.wordInfos[wordIndex], info_.fontFeatures, info_.font, &wordBuffer, info_.layout, info_.globalFeatures, info_.substitutions, info_.baselineFeatures);
     }
   }
   double measureCached(const vector<runtime::TextFontFeatures>& globalFeatures) {
     const auto cached = std::find_if(measuredWidths_.begin(), measuredWidths_.end(), [&](const auto& entry) { return entry.first == globalFeatures; });
     if (cached != measuredWidths_.end()) return cached->second;
-    double width = 0;
-    if (info_.fontFeatures.empty() && info_.baselineFeatures.empty() && info_.substitutions.empty()) {
-      vector<hb_feature_t> features;
-      features.reserve(globalFeatures.size());
-      for (const auto& feature : globalFeatures) features.push_back({hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())), static_cast<std::uint32_t>(feature.value), 0u, static_cast<unsigned int>(-1)});
-      width = getWidth(text_.lineText, info_.font, features, &layout_);
-    } else {
-      // Include contextual spacing between words as well as accepted sites.
-      // Summing independently shaped words loses later shrink-space features.
-      auto buffer = shapeWithFeatures(globalFeatures);
-      width = getBufferWidth(buffer.get());
-    }
+    const double width = runtime::measureLineWidth(text_.lineText, info_, globalFeatures);
     measuredWidths_.emplace_back(globalFeatures, width);
     return width;
   }
 
   const LineTextInfo& text_;
   JustInfo& info_;
-  FeatureJustificationLayout& layout_;
-  unsigned parameterQuantization_;
-  CandidateWidthMode candidateWidth_;
+  const CompiledLineRecipe& recipe_;
   vector<std::pair<vector<runtime::TextFontFeatures>, double>> measuredWidths_;
 };
 
@@ -127,8 +92,8 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                              const CompiledLineRecipe& shrinkPolicy, FeatureJustificationLayout& layout,
                              int lineIndex, runtime::ShapingBuffer measurement) {
   const auto* catalog = layout.justificationCatalog();
-  const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-  if (!measurement) measurement.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}, &layout));
+  const double desiredWidth = kFontSize / fontSizeLineWidthRatio;
+  if (!measurement) measurement = shapeForMeasurement(lineTextInfo.lineText, font, {}, &layout);
   const double currentLineWidth = getBufferWidth(measurement.get());
   const auto& recipe = currentLineWidth < desiredWidth ? stretchPolicy : shrinkPolicy;
   JustInfo justInfo{.fontFeatures = {},
@@ -140,10 +105,7 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                     .catalog = catalog,
                     .lineIndex = lineIndex,
                     .recognitionBuffer = measurement.get()};
-  if (!usesSourceSlots(recipe.candidateWidth) &&
-      std::ranges::any_of(recipe.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; }))
-    for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}, &layout), {}});
-  ShapingLineBackend backend(lineTextInfo, justInfo, layout, recipe.parameterQuantization, recipe.candidateWidth);
+  ShapingLineBackend backend(lineTextInfo, justInfo, recipe);
   auto result = decl::executeLineJustificationPolicy(stretchPolicy.steps, shrinkPolicy.steps, {desiredWidth, currentLineWidth, static_cast<double>(spaceWidth), lineTextInfo.simpleSpaceIndexes.size(), lineTextInfo.ayaSpaceIndexes.size()}, backend);
   result.fontFeatures = justInfo.baselineFeatures.empty() ? std::move(justInfo.fontFeatures) : runtime::resolvedJustificationFeatures(justInfo);
   result.substitutions = std::move(justInfo.substitutions);
@@ -179,10 +141,10 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     // Do not let decorative headings or intentionally short lines determine
     // the physical page frame. Legacy sizing statistics stay unchanged.
     if (adaptive && (line.lineType != LineType::Line || line.width != pageWidth || !decl::pageLineRule(policy, line).justify)) continue;
-    const double fontSizeLineWidthRatio = static_cast<double>(FONTSIZE) * emScale / line.width;
-    const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
+    const double fontSizeLineWidthRatio = static_cast<double>(kFontSize) * emScale / line.width;
+    const double desiredWidth = kFontSize / fontSizeLineWidthRatio;
     auto& measurement = measurements[linesTextInfo.size() - 1];
-    measurement.reset(shapeForMeasurement(line.text, justifyFont.get(), {}, &layout_));
+    measurement = shapeForMeasurement(line.text, justifyFont.get(), {}, &layout_);
     const double width = getBufferWidth(measurement.get());
     if (width > 0) {
       ratios.push_back(desiredWidth / width);
@@ -211,7 +173,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     const auto& treatment = decl::pageLineRule(policy, line);
     JustResultByLine result;
     if (treatment.justify) {
-      const double ratio = targetWidth != 0 ? static_cast<double>(FONTSIZE) * emScale / targetWidth : 1;
+      const double ratio = targetWidth != 0 ? static_cast<double>(kFontSize) * emScale / targetWidth : 1;
       result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_, static_cast<int>(index), std::move(measurements[index]));
     } else {
       result.simpleSpacing = result.ayaSpacing = spaceWidth;

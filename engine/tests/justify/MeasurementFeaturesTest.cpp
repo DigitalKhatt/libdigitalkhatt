@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../src/justify/JustificationShaping.h"
+#include "../../src/justify/declpolicy/DeclPolicyAdapter.h"
 
 #include <hb-ot.h>
 #include <stdexcept>
@@ -46,8 +47,27 @@ struct Provider final : FeatureJustificationLayout {
   int scaleBy() const override { return 0; }
   int topSpace() const override { return 0; }
   int interLineSpacing() const override { return 0; }
-  std::string glyphName(hb_font_t*, hb_codepoint_t) const override { return "beh"; }
+  std::string glyphName(hb_font_t*, hb_codepoint_t) const override { return "beh.isol"; }
 };
+
+void checkSourceAlternatives(Provider& provider, hb_font_t* font) {
+  // Only an alternative needs a glyph. The first branches are character-only.
+  provider.catalog = compileJustificationCatalog({
+      .name = "test.source",
+      .facts = {{.name = "byName", .sourceCharacters = {u'ت'}, .alternatives = {{.glyphSetRef = 0}}},
+                {.name = "byForm", .sourceCharacters = {u'ت'}, .alternatives = {{.form = "isol"}}}},
+      .stretchPolicies = {{.name = "standard", .steps = {{.operation = "fill_spaces"}}}}});
+  resolveJustificationGlyphSets(provider.catalog, [](int) { return std::vector<std::string>{"beh.isol"}; });
+  const auto text = analyzeLineForJust(u"ب");
+  auto buffer = shapeForMeasurement(text.lineText, font, {}, &provider);
+  for (auto mode : {CandidateWidthMode::SourceWord, CandidateWidthMode::SourceContext}) {
+    JustInfo info{.font = font, .layout = &provider, .catalog = &provider.catalog, .recognitionBuffer = buffer.get()};
+    decl::applyDeclPolicyStage(text, info, {}, 0, mode);
+    const auto& glyphs = info.declPolicyState.currentGlyphs;
+    if (glyphs.size() != 1 || glyphs.front().facts != 3)
+      throw std::runtime_error("Source recognition ignored a glyph or form alternative");
+  }
+}
 
 }  // namespace
 
@@ -58,6 +78,9 @@ int main() {
   auto check = [&](double expected) {
     if (getWidth(text.lineText, font, {}, &provider) != expected) throw std::runtime_error("Wrong line width");
     if (getWordWidth(text.wordInfos.front(), {}, font, nullptr, &provider) != expected) throw std::runtime_error("Wrong word width");
+    JustInfo words{.layoutResult = {{}}, .font = font, .layout = &provider};
+    if (acceptedWordWidth(text, words, 0) != expected || measureLineWidth(text.lineText, words, {}) != expected)
+      throw std::runtime_error("Word and line trials must respect measurement exclusions");
     JustInfo info{.layoutResult = {{}}, .stretchWindows = stretchWindows(text.wordInfos), .font = font, .layout = &provider};
     tryApplyFeatures(0, text, info, {});
     if (info.stretchWindows.front().acceptedWidth != expected) throw std::runtime_error("Wrong contextual width");
@@ -77,8 +100,20 @@ int main() {
     check(expected);
   };
   exclude({}, 600);
+  // A rejected trial must leave the first measured word width intact.
+  JustInfo trial{.desiredWidth = 550, .textLineWidth = 600, .layoutResult = {{}}, .font = font, .layout = &provider};
+  const FeatureMap shorter{{0, {{"mkmk", 0}}}};
+  const auto shrink = [&] { return tryApplyFeatures(0, text, trial, shorter, true, nullptr, true); };
+  if (shrink() != AppliedResult::Overflow || trial.layoutResult[0].acceptedWidth != 600 ||
+      !trial.fontFeatures.empty() || !trial.acceptedWordBuffers.empty())
+    throw std::runtime_error("Rejected word trial changed accepted state");
+  trial.desiredWidth = 520;
+  if (shrink() != AppliedResult::Positive || trial.layoutResult[0].acceptedWidth != 530 ||
+      trial.textLineWidth != 530 || trial.fontFeatures != shorter || !trial.acceptedWordBuffers.at(0))
+    throw std::runtime_error("Accepted word trial did not update width, features and glyphs together");
   exclude({"mark"}, 570);
   exclude({"mkmk"}, 530);
   exclude({"mark", "mkmk"}, 500);
+  checkSourceAlternatives(provider, font);
   hb_font_destroy(font);
 }
