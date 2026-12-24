@@ -122,6 +122,16 @@ struct Subtable {
       std::map<int, std::pair<int, std::pair<int, int>>>& posToVar);
 };
 
+// GSUB type 8, format 1. Both sequences are in logical text order, with
+// one coverage per position. Use final glyph IDs, including width variants.
+struct ReverseChainSingleSubtable : Subtable {
+  using Subtable::Subtable;
+  std::vector<std::set<std::uint16_t>> backtrack, lookahead;
+  std::map<std::uint16_t, std::uint16_t> subst;
+  digitalkhatt::ByteBuffer getOpenTypeTable(bool extended) override;
+  std::vector<digitalkhatt::ByteBuffer> getOpenTypeTables(bool extended) override;
+};
+
 struct SingleSubtable : Subtable {
   SingleSubtable(Lookup* lookup, std::uint16_t format = 2);
   digitalkhatt::ByteBuffer getOpenTypeTable(bool extended) override;

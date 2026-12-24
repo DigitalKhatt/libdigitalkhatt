@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <digitalkhatt/core/GlyphParameters.h>
+#include <digitalkhatt/justify/declpolicy/JustificationCatalog.h>
 
 namespace digitalkhatt::justify {
 
@@ -81,6 +82,38 @@ std::optional<double> dependentMarkWidthParameter(double target, double maximum,
     probe = low + (high - low) / 2;
   }
   return double(low) / grid;
+}
+
+// A fixed parameter bypasses the grid. A width ratio measures the whole
+// base, while a growth response adds to the undeformed mark.
+template <class Width>
+std::optional<double> dependentMarkResponseParameter(
+    const JustAttachment& attachment, const JustMarkResponse* response,
+    double baseWidthOrGrowth, std::optional<double> maximum, Width width) {
+  if (response && response->mode == MarkResponseMode::Parameter) return response->parameterValue;
+  if (!maximum || (response && response->mode == MarkResponseMode::Keep)) return std::nullopt;
+  double target = (response ? response->ratio : attachment.gain) * baseWidthOrGrowth;
+  if (!response || response->mode != MarkResponseMode::WidthRatio) {
+    const auto natural = width(0);
+    if (!natural) return std::nullopt;
+    target += *natural;
+  }
+  return dependentMarkWidthParameter(std::min(attachment.maximumWidth, target),
+                                     *maximum, attachment.widthGrid, width);
+}
+
+// A following mark scales only the additional physical width beyond GSUB.
+template <class Width>
+std::optional<double> moderateDependentMarkWidth(
+    const JustAttachment& attachment, double proposed, double baseline,
+    std::optional<double> originalWidth, std::optional<double> maximum, Width width) {
+  const auto proposedWidth = width(proposed);
+  if (!originalWidth || !proposedWidth || !maximum) return proposed;
+  const double target = *originalWidth + attachment.followingGrowthScale * std::max(0.0, *proposedWidth - *originalWidth);
+  if (target <= *originalWidth) return baseline;
+  auto value = dependentMarkWidthParameter(target, *maximum, attachment.widthGrid, width);
+  if (value) *value = std::max(*value, baseline);
+  return value;
 }
 
 }  // namespace digitalkhatt::justify

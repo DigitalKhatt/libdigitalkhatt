@@ -1978,6 +1978,17 @@ int main() {
     const auto absent = [](double) -> std::optional<double> { return std::nullopt; };
     ok &= expect(!dependentMarkWidthParameter(500, 10, 16, absent) && !dependentMarkWidthParameter(500, 10, 0, linear), "missing geometry and invalid grids decline the response safely");
     ok &= expect(dependentMarkWidthParameter(260, 0.01, 16, linear) == 0.01, "sub-grid maximum endpoints remain usable");
+    JustAttachment fit{.gain = 0.5, .maximumWidth = 1600, .widthGrid = 16, .followingGrowthScale = 0.5};
+    const JustMarkResponse fixedResponse{.mode = MarkResponseMode::Parameter, .parameterValue = 0.8};
+    const JustMarkResponse absolute{.mode = MarkResponseMode::WidthRatio, .ratio = 0.5};
+    ok &= expect(dependentMarkResponseParameter(fit, &fixedResponse, 0, std::nullopt, absent) == 0.8,
+                 "Fixed responses bypass grid fitting and measurement");
+    ok &= expect(dependentMarkResponseParameter(fit, &absolute, 1048, 10, linear) == 2 &&
+                 dependentMarkResponseParameter(fit, nullptr, 548, 10, linear) == 2,
+                 "Absolute ink width and additional growth use distinct origins");
+    ok &= expect(moderateDependentMarkWidth(fit, 3, 1, linear(1), 10, linear) == 2 &&
+                 moderateDependentMarkWidth(fit, 1, 3, linear(3), 10, linear) == 3,
+                 "Following marks scale only positive growth beyond the contextual baseline");
     response.attachments[0].widthAxis = "lefttatweel";
     response.attachments[0].responses = {{.glyphSetRef = 2, .mode = "keep"}, {.glyphSetRef = 3, .mode = "width_ratio", .ratio = 0.6}, {.glyphSetRef = 4, .mode = "growth_ratio", .ratio = 0.5}};
     auto specific = compileJustificationCatalog(response);

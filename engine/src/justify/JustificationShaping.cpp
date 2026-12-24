@@ -235,31 +235,16 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
         }
         if (!mark) { if (skip) continue; break; }
         const auto axis = direct ? response->parameterAxis : attachment.widthAxis;
-        std::optional<double> value;
-        if (direct) {
-          // Absolute assignment: preserve the other axes and existing GPOS
-          // ownership. No base-width measurement, inversion or quantization.
-          value = response->parameterValue;
-        } else {
-          auto markParameters = layout.glyphParameters(*mark, 0, 0);
-          markParameters.set(axis, 0);
-          const auto markNatural = layout.glyphDesignWidth(mark->codepoint, markParameters);
-          const auto maximum = layout.glyphParameterMaximum(mark->codepoint, axis);
-          if (!markNatural || !maximum) break;
-          const double ratio = response ? response->ratio : attachment.gain;
-          double target = *markNatural + ratio * *growth;
-          if (absolute) {
-            const auto baseInkWidth = layout.glyphInkWidth(info.codepoint, parameters);
-            if (!baseInkWidth) break;
-            target = ratio * *baseInkWidth;
-          }
-          target = std::min(attachment.maximumWidth, target);
-          value = dependentMarkWidthParameter(target, *maximum, attachment.widthGrid, [&](double parameter) {
-            auto measured = markParameters;
-            measured.set(axis, parameter);
-            return layout.glyphDesignWidth(mark->codepoint, measured);
-          });
-        }
+        const auto extent = absolute ? layout.glyphInkWidth(info.codepoint, parameters) : growth;
+        if (!direct && !extent) break;
+        const auto markParameters = layout.glyphParameters(*mark, 0, 0);
+        auto measure = [&](double parameter) {
+          auto measured = markParameters;
+          measured.set(axis, parameter);
+          return layout.glyphDesignWidth(mark->codepoint, measured);
+        };
+        const auto maximum = layout.glyphParameterMaximum(mark->codepoint, axis);
+        auto value = dependentMarkResponseParameter(attachment, response, extent.value_or(0), maximum, measure);
         if (value && attachment.followingGrowthScale != 1 && !attachment.followingMarkGlyphNames.empty()) {
           // Follow source clusters, not visual buffer order. Format controls
           // do not break attachment; another letter or mark does.
@@ -274,27 +259,12 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
           }
           if (matches) {
             const auto& baseline = baselineParameters[mark - buffer->info];
-            auto proposed = layout.glyphParameters(*mark, 0, 0);
-            proposed.set(axis, *value);
-            const auto originalWidth = layout.glyphDesignWidth(mark->codepoint, baseline);
-            const auto proposedWidth = layout.glyphDesignWidth(mark->codepoint, proposed);
-            const auto maximum = layout.glyphParameterMaximum(mark->codepoint, axis);
-            if (originalWidth && proposedWidth && maximum) {
-              const double target = *originalWidth + attachment.followingGrowthScale * std::max(0.0, *proposedWidth - *originalWidth);
-              if (target <= *originalWidth) value = baseline.value(axis);
-              else {
-                value = dependentMarkWidthParameter(target, *maximum, attachment.widthGrid, [&](double parameter) {
-                  auto measured = proposed;
-                  measured.set(axis, parameter);
-                  return layout.glyphDesignWidth(mark->codepoint, measured);
-                });
-                if (value) *value = std::max(*value, baseline.value(axis));
-              }
-            }
+            value = moderateDependentMarkWidth(attachment, *value, baseline.value(axis),
+                layout.glyphDesignWidth(mark->codepoint, baseline), maximum, measure);
           }
         }
         if (value) {
-          const auto previousValue = layout.glyphParameters(*mark, 0, 0).value(axis);
+          const auto previousValue = markParameters.value(axis);
           if (*value != previousValue) {
             if (!layout.setAttachmentParameter(*mark, axis, *value, baselineParameters[mark - buffer->info])) throw std::runtime_error("unsupported dependent mark parameter");
             substituteAttachment(*mark, axis, layout, substitutions);

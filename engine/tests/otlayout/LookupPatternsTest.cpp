@@ -20,6 +20,67 @@ static std::string read(const fs::path& p) {
 static void require(bool b, const char* m) {
   if (!b) throw std::runtime_error(m);
 }
+
+static void checkReverseChain(OtLayout& layout) {
+  Lookup lookup(&layout);
+  lookup.type = Lookup::reversesub;
+  ReverseChainSingleSubtable rule(&lookup);
+  rule.subst = {{11, 40}, {7, 50}};
+  auto word = [](const digitalkhatt::ByteBuffer& bytes, std::size_t at) {
+    require(at + 2 <= bytes.size(), "Reverse chain offset outside subtable");
+    return (bytes.data()[at] << 8) | bytes.data()[at + 1];
+  };
+  const auto plain = rule.getOpenTypeTable(false);
+  require(word(plain, 0) == 1 && word(plain, 2) == 14 &&
+          word(plain, 4) == 0 && word(plain, 6) == 0 && word(plain, 8) == 2 &&
+          word(plain, 10) == 50 && word(plain, 12) == 40 &&
+          word(plain, 18) == 7 && word(plain, 20) == 11,
+          "Empty contexts have no offsets and replacements follow input coverage order");
+
+  rule.lookahead = {{15, 16, 17, 18}, {23}};
+  const auto forward = rule.getOpenTypeTable(false);
+  require(word(forward, 4) == 0 && word(forward, 6) == 2 &&
+          word(forward, word(forward, 8) + 4) == 15 && word(forward, word(forward, 10) + 4) == 23,
+          "Lookahead must work without a backtrack");
+  rule.backtrack = {{9}, {1, 2, 3, 4, 5}};
+  const auto both = rule.getOpenTypeTable(true);
+  const auto nearest = word(both, 6), farthest = word(both, 8);
+  const auto next = word(both, 12), last = word(both, 14);
+  require(word(both, 2) == 22 && word(both, 4) == 2 && word(both, 10) == 2 &&
+          word(both, nearest) == 2 && word(both, nearest + 4) == 1 && word(both, nearest + 6) == 5 &&
+          word(both, farthest + 4) == 9 && word(both, next + 4) == 15 && word(both, last + 4) == 23 &&
+          word(both, 16) == 2 && word(both, 18) == 50 && word(both, 20) == 40,
+          "Reverse chain must write each context nearest first with mixed coverage formats");
+
+  rule.subst.clear();
+  for (unsigned i = 0; i < 33000; ++i) rule.subst.emplace(i, 33000 - i);
+  const auto parts = rule.getOpenTypeTables(false);
+  require(parts.size() > 1, "Oversized reverse chain must split before offset overflow");
+  unsigned total = 0;
+  for (const auto& part : parts) {
+    require(part.size() <= 0xffff && word(part, word(part, 6) + 4) == 1 &&
+            word(part, word(part, 14) + 4) == 23 && word(part, 18) == 33000 - total,
+            "Every reverse chain chunk must retain both contexts and the matching substitutions");
+    total += word(part, 16);
+  }
+  require(total == rule.subst.size(), "Reverse chain split lost substitutions");
+
+  rule.subst = {{7, 50}};
+  rule.backtrack = {{}};
+  for (unsigned i = 0; i < 65534; i += 2) rule.backtrack.front().insert(i);
+  const auto contexts = rule.getOpenTypeTables(false);
+  require(contexts.size() == 2, "A large preceding coverage must not wrap the lookahead offset");
+  unsigned covered = 0;
+  for (const auto& part : contexts) {
+    const auto previous = word(part, 6);
+    require(word(part, previous) == 1 && word(part, previous + 4) == 2 * covered &&
+            word(part, word(part, 10) + 4) == 15 && word(part, 16) == 50,
+            "Context split must preserve the other positions and replacement");
+    covered += word(part, previous + 2);
+  }
+  require(covered == rule.backtrack.front().size(), "Reverse chain split lost context glyphs");
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) return 2;
   try {
@@ -49,6 +110,7 @@ int main(int argc, char** argv) {
     OtLayout layout(&font, true, true);
     layout.useNormAxisValues = false;
     layout.loadLookupFile("features.fea");
+    checkReverseChain(layout);
     const std::string markLookup = layout.lookupsIndexByName.contains("marks")
         ? "marks" : "defaultmarkposition";
     {

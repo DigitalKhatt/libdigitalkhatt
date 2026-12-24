@@ -202,6 +202,60 @@ std::string Subtable::getNameFromCode(std::uint16_t code) {
   return m_layout->glyphNamePerCode[code];
 }
 
+digitalkhatt::ByteBuffer ReverseChainSingleSubtable::getOpenTypeTable(bool) {
+  // Format, input offset, three counts, context offsets and substitute IDs.
+  const auto coverageStart = checkedU16(
+      2 * (5 + backtrack.size() + lookahead.size() + subst.size()),
+      "ReverseChainSingleSubst input offset");
+  digitalkhatt::ByteBuffer root;
+  auto coverages = makeCoverage(stdMapKeys(subst));
+  auto appendSequence = [&](const auto& sequence) {
+    root.writeU16(checkedU16(sequence.size(), "ReverseChainSingleSubst context count"));
+    for (const auto& glyphs : sequence) {
+      root.writeU16(checkedU16(coverageStart + coverages.size(), "ReverseChainSingleSubst context offset"));
+      coverages.append(makeCoverage({glyphs.begin(), glyphs.end()}));
+    }
+  };
+
+  root.writeU16(1);
+  root.writeU16(coverageStart);
+  // OpenType starts both context arrays at the glyph nearest the input.
+  appendSequence(backtrack | std::views::reverse);
+  appendSequence(lookahead);
+  root.writeU16(checkedU16(subst.size(), "ReverseChainSingleSubst glyph count"));
+  for (const auto& [input, output] : subst) root.writeU16(output);
+  root.append(coverages);
+  return root;
+}
+
+std::vector<digitalkhatt::ByteBuffer>
+ReverseChainSingleSubtable::getOpenTypeTables(bool extended) {
+  try {
+    return {getOpenTypeTable(extended)};
+  } catch (const Offset16Overflow&) {
+    // Partition one position into disjoint alternatives. A large context
+    // can overflow an offset even when the input contains a single glyph.
+    auto chunk = *this;
+    auto split = [&](auto& values) {
+      if (values.size() < 2) throw;
+      auto middle = std::next(values.begin(), values.size() / 2);
+      std::decay_t<decltype(values)> second(middle, values.end());
+      values.erase(middle, values.end());
+      auto parts = chunk.getOpenTypeTables(extended);
+      values = std::move(second);
+      auto rest = chunk.getOpenTypeTables(extended);
+      parts.insert(parts.end(), std::make_move_iterator(rest.begin()), std::make_move_iterator(rest.end()));
+      return parts;
+    };
+    std::set<std::uint16_t>* largest = nullptr;
+    for (auto* context : {&chunk.backtrack, &chunk.lookahead})
+      for (auto& glyphs : *context)
+        if (!largest || glyphs.size() > largest->size()) largest = &glyphs;
+    if (largest && largest->size() > subst.size()) return split(*largest);
+    return split(chunk.subst);
+  }
+}
+
 SingleSubtable::SingleSubtable(Lookup* lookup, std::uint16_t format) : Subtable(lookup), format{format} {
 }
 
