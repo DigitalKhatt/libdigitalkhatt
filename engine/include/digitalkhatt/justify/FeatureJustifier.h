@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -72,6 +73,12 @@ class FeatureJustificationLayout {
   // Resolves a structural one-to-one GSUB lookup for an already-shaped glyph.
   // No result means that the lookup does not cover the glyph.
   virtual std::optional<hb_codepoint_t> resolveJustificationLookup(hb_codepoint_t, std::string_view) const { return std::nullopt; }
+  // Providers without a line policy may supply their own stable feature list.
+  virtual std::span<const hb_feature_t> measurementFeatures() const {
+    const auto* catalog = justificationCatalog();
+    if (catalog && catalog->linePolicy) return catalog->linePolicy->measurementFeatures;
+    return kDefaultMeasurementFeatures;
+  }
   void setJustificationTraceCallback(JustificationTraceCallback callback) { justificationTraceCallback_ = std::move(callback); }
   bool justificationTracingEnabled() const { return static_cast<bool>(justificationTraceCallback_); }
   void traceJustificationDecision(const JustificationDecisionTrace& decision) const {

@@ -94,6 +94,11 @@ int main() {
   const auto policy = compileLineJustificationPolicy(fixture());
   Backend backend;
   bool ok = true;
+  auto measurement = fixture();
+  measurement.disableForMeasurement = std::vector<std::string>{"mark", "mark"};
+  ok &= expect(rejectsLinePolicy(measurement), "duplicate measurement feature");
+  measurement.disableForMeasurement = std::vector<std::string>{"abc"};
+  ok &= expect(rejectsLinePolicy(measurement), "invalid measurement feature");
   const std::vector<LinePolicyStep> balanceOnly{compileLinePolicyStep({.operation = "balance"}, false)};
   auto scopedResult = executeLineJustificationPolicy({}, balanceOnly, {1000, 1200, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::Shrink, "shrink recipe is recorded even without a glyph-action stage");

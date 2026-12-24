@@ -104,7 +104,7 @@
 %type <bool> begin_condition next_condition else_condition
 %type <ValueRecordExtended> valuerecordextended;
 %type <std::vector<int>> character_list;
-%type <std::vector<std::string>> identifier_list;
+%type <std::vector<std::string>> identifier_list measurement_feature_tags;
 %type <digitalkhatt::justify::DfaFactSource> justdfa_fact justdfa_fact_body justdfa_fact_options justdfa_fact_definition;
 %type <digitalkhatt::justify::DfaOpportunitySource> justdfa_opportunity justdfa_opportunity_match justdfa_opportunity_body;
 %type <digitalkhatt::justify::DfaPatternSource> justdfa_match_option;
@@ -821,6 +821,18 @@ justdfa_line_branches
 			$$.shrinkPolicy = std::move($selection.value);
 		}
 	  }
+	| justdfa_line_branches identifier[property] '[' measurement_feature_tags[tags] ']' ';'
+	  {
+		$$ = std::move($1);
+		if ($property != "disable_for_measurement") { error(yyla.location, "Unknown linepolicy property '" + $property + "'"); YYERROR; }
+		if ($$.disableForMeasurement) { error(yyla.location, "Duplicate disable_for_measurement"); YYERROR; }
+		$$.disableForMeasurement = std::move($tags);
+	  }
+	;
+
+measurement_feature_tags
+	: %empty { $$ = {}; }
+	| measurement_feature_tags featuretag { $$ = std::move($1); $$.push_back(std::move($2)); }
 	;
 
 justdfa_line_selection

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <hb.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -288,11 +290,16 @@ struct LinePolicyStep {
   StageContinuation continuation;
 };
 
+inline constexpr hb_feature_t kDefaultMeasurementFeatures[] = {
+    {HB_TAG('m', 'a', 'r', 'k'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+    {HB_TAG('m', 'k', 'm', 'k'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END}};
+
 struct LineJustificationPolicy {
   std::string stretchPolicy;
   std::string shrinkPolicy;
   int stretchPolicyIndex = -1;
   int shrinkPolicyIndex = -1;
+  std::vector<hb_feature_t> measurementFeatures{std::begin(kDefaultMeasurementFeatures), std::end(kDefaultMeasurementFeatures)};
 };
 
 enum class CandidateWidthMode : std::uint8_t {

@@ -328,7 +328,7 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
 }
 
 static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsigned start, int length,
-                       const vector<hb_feature_t>& features) {
+                       std::span<const hb_feature_t> features) {
   hb_buffer_set_segment_properties(buffer, &savedprops);
   hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
   // Supplying the source line preserves Arabic joining across a cut. Clusters
@@ -367,7 +367,7 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
   hb_shape_plan_destroy(plan);
 }
 
-hb_buffer_t* shape(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
+hb_buffer_t* shape(TextString text, hb_font_t* font, std::span<const hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
   ShapingBuffer owner(hb_buffer_create());
   auto* buffer = owner.get();
 
@@ -457,20 +457,22 @@ double getBufferWidth(hb_buffer_t* buffer) {
     totalWidth += glyphPositions[index].x_advance;
   return totalWidth;
 }
-// Advance-changing lookups must run during measurement. shapeLine applies final mark positioning.
-static void disableMarkAttachment(vector<hb_feature_t>& features) {
-  features.push_back({HB_TAG('m', 'a', 'r', 'k'), 0u, 0u, (unsigned int)-1});
-  features.push_back({HB_TAG('m', 'k', 'm', 'k'), 0u, 0u, (unsigned int)-1});
+
+// Borrow the policy list directly for plain measurements. For trials, append
+// it last so the exclusions take precedence over trial features.
+static std::span<const hb_feature_t> measurementFeatures(vector<hb_feature_t>& trial, const FeatureJustificationLayout* layout) {
+  const auto disabled = layout ? layout->measurementFeatures() : std::span{kDefaultMeasurementFeatures};
+  if (trial.empty()) return disabled;
+  trial.insert(trial.end(), disabled.begin(), disabled.end());
+  return trial;
 }
 
 hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, vector<hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters) {
-  disableMarkAttachment(features);
-  // Final positioning applies dependent mark deformation to the ink and attachment offsets.
-  return shape(std::move(text), font, std::move(features), layout, parameters, false);
+  return shape(std::move(text), font, measurementFeatures(features, layout), layout, parameters, false);
 }
 
-double getWidth(const TextString& text, hb_font_t* font, const vector<hb_feature_t>& features) {
-  auto buffer = shapeForMeasurement(text, font, features);
+double getWidth(const TextString& text, hb_font_t* font, const vector<hb_feature_t>& features, const FeatureJustificationLayout* layout) {
+  auto buffer = shapeForMeasurement(text, font, features, layout);
   const auto totalWidth = getBufferWidth(buffer);
   hb_buffer_destroy(buffer);
   return totalWidth;
@@ -513,23 +515,20 @@ double getWordWidth(const WordInfo& word, const map<int, vector<TextFontFeatures
     }
   }
 
-  if (shapedText == nullptr && parameters.empty()) return getWidth(text, font, features);
-
-  ShapingBuffer buffer(shapeForMeasurement(text, font, features, layout, parameters));
+  ShapingBuffer buffer(shapeForMeasurement(text, font, std::move(features), layout, parameters));
   const auto totalWidth = getBufferWidth(buffer.get());
   if (shapedText) *shapedText = std::move(buffer);
   return totalWidth;
 }
 
-static double stretchWidth(TextView line, const StretchWindow& window, hb_font_t* font,
+static double stretchWidth(TextView line, const StretchWindow& window, const JustInfo& info,
                            const map<int, vector<TextFontFeatures>>& assigned) {
   vector<hb_feature_t> features;
   for (auto it = assigned.lower_bound(window.startIndex); it != assigned.end() && it->first < window.endIndex; ++it)
     for (const auto& feature : it->second)
       features.push_back(characterFeature(feature, static_cast<unsigned>(it->first)));
-  disableMarkAttachment(features);
   ShapingBuffer buffer(hb_buffer_create());
-  shapeRange(buffer.get(), font, line, window.startIndex, window.endIndex - window.startIndex, features);
+  shapeRange(buffer.get(), info.font, line, window.startIndex, window.endIndex - window.startIndex, measurementFeatures(features, info.layout));
   return getBufferWidth(buffer.get());
 }
 
@@ -567,9 +566,9 @@ AppliedResult tryApplyFeatures(int wordIndex, const LineTextInfo& lineTextInfo, 
   double newWidth;
   if (window) {
     if (!window->acceptedWidth)
-      window->acceptedWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo.font, justInfo.fontFeatures);
+      window->acceptedWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo, justInfo.fontFeatures);
     previousWidth = *window->acceptedWidth;
-    newWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo.font, newFeatures);
+    newWidth = stretchWidth(lineTextInfo.lineText, *window, justInfo, newFeatures);
   } else {
     previousWidth = layout.parWidth;
     newWidth = getWordWidth(wordInfo, newFeatures, justInfo.font, retainGlyphs ? &candidate : nullptr, justInfo.layout, justInfo.globalFeatures, substitutions, justInfo.baselineFeatures);

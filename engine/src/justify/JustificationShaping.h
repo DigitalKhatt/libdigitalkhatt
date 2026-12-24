@@ -46,15 +46,15 @@ struct GlyphParameterAssignment {
 };
 
 hb_buffer_t* shape(TextString text, hb_font_t* font,
-                   std::vector<hb_feature_t> features,
+                   std::span<const hb_feature_t> features,
                    const FeatureJustificationLayout* layout = nullptr,
                    const std::vector<GlyphParameterAssignment>& parameters = {}, bool dependentMarks = true, LineJustificationOperation operation = LineJustificationOperation::None);
-// Disables mark/mkmk for width measurement and glyph recognition. The returned
-// buffer retains shaped glyphs and advances, but not final mark positioning.
+// Width measurement and glyph recognition use the provider's feature exclusions.
+// Final shaping always uses the full feature set.
 hb_buffer_t* shapeForMeasurement(TextString text, hb_font_t* font, std::vector<hb_feature_t> features, const FeatureJustificationLayout* layout = nullptr, const std::vector<GlyphParameterAssignment>& parameters = {});
 double getBufferWidth(hb_buffer_t* buffer);
 double getWidth(const TextString& text, hb_font_t* font,
-                const std::vector<hb_feature_t>& features);
+                const std::vector<hb_feature_t>& features, const FeatureJustificationLayout* layout = nullptr);
 // shapedWord optionally receives the measurement buffer; this avoids
 // reshaping solely to recognize an accepted candidate.
 double getWordWidth(

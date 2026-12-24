@@ -140,6 +140,10 @@ if(BUILD_TESTING)
   target_link_libraries(digitalkhatt_test_page_policy PRIVATE digitalkhatt_justify)
   add_test(NAME digitalkhatt.page_policy COMMAND digitalkhatt_test_page_policy)
 
+  add_executable(digitalkhatt_test_measurement_features tests/justify/MeasurementFeaturesTest.cpp)
+  target_link_libraries(digitalkhatt_test_measurement_features PRIVATE digitalkhatt_justify)
+  add_test(NAME digitalkhatt.measurement_features COMMAND digitalkhatt_test_measurement_features)
+
   add_executable(digitalkhatt_test_shrink_features tests/justify/ShrinkFeaturesTest.cpp)
   target_link_libraries(digitalkhatt_test_shrink_features PRIVATE digitalkhatt_justify)
   add_test(NAME digitalkhatt.shrink_features COMMAND digitalkhatt_test_shrink_features)

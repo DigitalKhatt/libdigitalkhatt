@@ -889,7 +889,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
       float xScale = desiredWidth / currentLineWidth;
       auto ff = layout.createFont(font->x_scale / 1000, false);
       hb_font_set_variation(ff, HB_TAG('S', 'C', 'L', 'X'), xScale * 100);
-      auto newCurrentLineWidth = getWidth(lineText, ff, {});
+      auto newCurrentLineWidth = getWidth(lineText, ff, {}, &layout);
 
       hb_font_destroy(ff);
       if (newCurrentLineWidth < currentLineWidth) {
@@ -920,7 +920,7 @@ static JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t*
                               (uint32_t)1,
                               (unsigned int)0,
                               (unsigned int)-1});
-          auto newCurrentLineWidth = getWidth(lineText, font, features);
+          auto newCurrentLineWidth = getWidth(lineText, font, features, &layout);
           if (newCurrentLineWidth < currentLineWidth) {
             currentLineWidth = newCurrentLineWidth;
             // Reuse the measured prefix. A zero-width step can still choose
@@ -956,7 +956,7 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
 
   hb_font_t* justifyFont = layout_.createFont(1, newFace);
 
-  int spaceWidth = getWidth(u" ", justifyFont, {});
+  int spaceWidth = getWidth(u" ", justifyFont, {}, &layout_);
 
   auto minRatio = 1000.0;
   auto maxRatio = 0.00000001;
@@ -974,7 +974,7 @@ std::vector<LineLayoutInfo> FeatureJustifier::justifyPage(
   const bool fitPage = justOption.justStyle == JustStyle::SameSizeByPage || justOption.justStyle == JustStyle::FontSizeXScale;
   for (const auto& line : lines) {
     const bool needsWidth = line.lineType == LineType::Line || (fitPage && line.width != 0);
-    const double naturalWidth = needsWidth ? getWidth(line.text, justifyFont, {}) : 0;
+    const double naturalWidth = needsWidth ? getWidth(line.text, justifyFont, {}, &layout_) : 0;
     naturalWidths.push_back(naturalWidth);
     if (!fitPage || line.width == 0) continue;
     const double fontSizeLineWidthRatio = FONTSIZE * emScale / line.width;

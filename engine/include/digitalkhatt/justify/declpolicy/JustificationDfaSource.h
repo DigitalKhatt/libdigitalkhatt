@@ -309,6 +309,8 @@ struct DfaLinePolicySource {
   // Default complete recipes selected by `stretch Name;` and `shrink Name;`.
   std::string stretchPolicy;
   std::string shrinkPolicy;
+  // Omitted inherits the engine defaults. An explicit empty list skips nothing.
+  std::optional<std::vector<std::string>> disableForMeasurement;
   bool operator==(const DfaLinePolicySource&) const = default;
 };
 

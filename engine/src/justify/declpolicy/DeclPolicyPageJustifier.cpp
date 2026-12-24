@@ -54,7 +54,7 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
         info_.stretchWindows = runtime::stretchWindows(text_.wordInfos);
       else
         for (std::size_t i = 0; i < text_.wordInfos.size(); ++i)
-          info_.layoutResult[i].parWidth = getWidth(text_.wordInfos[i].text, info_.font, {});
+          info_.layoutResult[i].parWidth = getWidth(text_.wordInfos[i].text, info_.font, {}, &layout_);
     }
     measuredWidths_.clear();
     synchronizeGlobalFeatures(globalFeatures);
@@ -104,7 +104,7 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
       vector<hb_feature_t> features;
       features.reserve(globalFeatures.size());
       for (const auto& feature : globalFeatures) features.push_back({hb_tag_from_string(feature.name.c_str(), static_cast<int>(feature.name.size())), static_cast<std::uint32_t>(feature.value), 0u, static_cast<unsigned int>(-1)});
-      width = getWidth(text_.lineText, info_.font, features);
+      width = getWidth(text_.lineText, info_.font, features, &layout_);
     } else {
       // Include contextual spacing between words as well as accepted sites.
       // Summing independently shaped words loses later shrink-space features.
@@ -128,7 +128,7 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                              int lineIndex, runtime::ShapingBuffer measurement) {
   const auto* catalog = layout.justificationCatalog();
   const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
-  if (!measurement) measurement.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}));
+  if (!measurement) measurement.reset(shapeForMeasurement(lineTextInfo.lineText, font, {}, &layout));
   const double currentLineWidth = getBufferWidth(measurement.get());
   const auto& recipe = currentLineWidth < desiredWidth ? stretchPolicy : shrinkPolicy;
   JustInfo justInfo{.fontFeatures = {},
@@ -142,7 +142,7 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                     .recognitionBuffer = measurement.get()};
   if (!usesSourceSlots(recipe.candidateWidth) &&
       std::ranges::any_of(recipe.steps, [](const auto& step) { return step.operation == LineStepOp::Stage; }))
-    for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}), {}});
+    for (const auto& word : lineTextInfo.wordInfos) justInfo.layoutResult.push_back({getWidth(word.text, font, {}, &layout), {}});
   ShapingLineBackend backend(lineTextInfo, justInfo, layout, recipe.parameterQuantization, recipe.candidateWidth);
   auto result = decl::executeLineJustificationPolicy(stretchPolicy.steps, shrinkPolicy.steps, {desiredWidth, currentLineWidth, static_cast<double>(spaceWidth), lineTextInfo.simpleSpaceIndexes.size(), lineTextInfo.ayaSpaceIndexes.size()}, backend);
   result.fontFeatures = justInfo.baselineFeatures.empty() ? std::move(justInfo.fontFeatures) : runtime::resolvedJustificationFeatures(justInfo);
@@ -165,7 +165,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
 
   // The policy chooses which lines contribute. Measuring and font ownership
   // remain adapter work; the ratio decision itself is independent of shaping.
-  const int spaceWidth = getWidth(u" ", justifyFont.get(), {});
+  const int spaceWidth = getWidth(u" ", justifyFont.get(), {}, &layout_);
   const bool adaptive = justOption.justStyle == JustStyle::AdaptiveMargins;
   vector<LineTextInfo> linesTextInfo;
   // Reuse the natural GSUB result for glyph facts without shaping the line twice.
@@ -182,7 +182,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     const double fontSizeLineWidthRatio = static_cast<double>(FONTSIZE) * emScale / line.width;
     const double desiredWidth = FONTSIZE / fontSizeLineWidthRatio;
     auto& measurement = measurements[linesTextInfo.size() - 1];
-    measurement.reset(shapeForMeasurement(line.text, justifyFont.get(), {}));
+    measurement.reset(shapeForMeasurement(line.text, justifyFont.get(), {}, &layout_));
     const double width = getBufferWidth(measurement.get());
     if (width > 0) {
       ratios.push_back(desiredWidth / width);

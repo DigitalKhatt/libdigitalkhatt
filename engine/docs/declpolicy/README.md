@@ -695,8 +695,8 @@ glyphs and can request another positioning pass. Fixed-slot instead sets
 `hb_buffer_set_justify_before_position(buffer, true)`: the staged lookups are
 already decided, so they run after GSUB and before a single `hb_ot_position`.
 No positioning occurs between hook calls. This applies to both word trials
-and final shaping, independently of whether `mark`/`mkmk` are enabled. Only
-measurement and recognition disable those features; final shaping keeps them.
+and final shaping, independently of whether `mark`/`mkmk` are enabled. By default,
+measurement and recognition skip those features. Final shaping keeps them.
 The diagnostic lookup tests use this same production helper, and
 `digitalkhatt.justification_shaping` checks the positioning-pass count against
 the legacy two-pass mode as a positive control. Replaying the cvXX result
@@ -768,6 +768,24 @@ linepolicy {
   stretch simple;
 }
 ```
+
+By default width measurements and glyph recognition skip `mark` and `mkmk`.
+If either changes advances, remove it from the exclusion list. For example,
+to keep both active, add `disable_for_measurement [];` inside `linepolicy`.
+
+| Setting | Features skipped when measuring |
+|---|---|
+| Omitted or `disable_for_measurement [mark mkmk];` | Both |
+| `disable_for_measurement [mkmk];` | Only `mkmk` |
+| `disable_for_measurement [mark];` | Only `mark` |
+| `disable_for_measurement [];` | None |
+
+The list replaces the defaults. Use distinct four-character OpenType tags.
+The engine prepares the list once per policy and ignores it in final shaping.
+For candidate pools requiring GPOS at the endpoint estimation step, also use
+`candidate_width full_shape;`. Providers without a policy file can override
+`FeatureJustificationLayout::measurementFeatures()` with a stable span of
+HarfBuzz features or return `{}` to skip none.
 
 A font that shrinks through substitutions can select a default shrink recipe.
 

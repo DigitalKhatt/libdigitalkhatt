@@ -8,6 +8,14 @@
 
 namespace digitalkhatt::justify {
 
+static void validateFeatureTags(const std::vector<std::string>& features) {
+  std::set<std::string> tags;
+  for (const auto& tag : features) {
+    if (tag.size() != 4 || !std::all_of(tag.begin(), tag.end(), [](unsigned char c) { return c >= 32 && c <= 126; })) throw std::invalid_argument("invalid linepolicy feature tag " + tag);
+    if (!tags.insert(tag).second) throw std::invalid_argument("duplicate linepolicy feature " + tag);
+  }
+}
+
 LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch) {
   struct Operation {
     std::string_view name;
@@ -47,18 +55,21 @@ LinePolicyStep compileLinePolicyStep(const DfaLineStepSource& step, bool stretch
   for (double value : step.arguments) {
     if (!std::isfinite(value) || value < 0) throw std::invalid_argument("invalid linepolicy numeric argument for " + step.operation);
   }
-  std::set<std::string> tags;
-  for (const auto& tag : step.features) {
-    if (tag.size() != 4 || !std::all_of(tag.begin(), tag.end(), [](unsigned char c) { return c >= 32 && c <= 126; })) throw std::invalid_argument("invalid linepolicy feature tag " + tag);
-    if (!tags.insert(tag).second) throw std::invalid_argument("duplicate linepolicy feature " + tag);
-  }
+  validateFeatureTags(step.features);
   return {operation->code, step.arguments, step.features, step.stage, {}, continuation};
 }
 
 LineJustificationPolicy compileLineJustificationPolicy(const DfaLinePolicySource& source) {
   if (source.stretchPolicy.empty()) throw std::invalid_argument("linepolicy requires a named stretch policy");
-  return {.stretchPolicy = source.stretchPolicy,
-          .shrinkPolicy = source.shrinkPolicy.empty() ? "none" : source.shrinkPolicy};
+  LineJustificationPolicy result{.stretchPolicy = source.stretchPolicy,
+                                 .shrinkPolicy = source.shrinkPolicy.empty() ? "none" : source.shrinkPolicy};
+  if (source.disableForMeasurement) {
+    validateFeatureTags(*source.disableForMeasurement);
+    result.measurementFeatures.clear();
+    for (const auto& tag : *source.disableForMeasurement)
+      result.measurementFeatures.push_back({hb_tag_from_string(tag.data(), 4), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
+  }
+  return result;
 }
 
 namespace decl {
