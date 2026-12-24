@@ -6,6 +6,7 @@
 
 #include "to_opentype.h"
 
+#include <algorithm>
 #include <cmath>
 #include <chrono>
 #include <charconv>
@@ -799,7 +800,8 @@ digitalkhatt::ByteBuffer ToOpenType::hmtx() {
       if (ismark) {
         data << (uint16_t)0;
       } else {
-        data << (uint16_t)toInt(glyph->width);
+        // hmtx is unsigned. Negative advances must be applied by GPOS.
+        data << static_cast<std::uint16_t>(std::max(0, toInt(glyph->width)));
       }
 
       data << (int16_t)toInt(glyph->bbox.llx);
