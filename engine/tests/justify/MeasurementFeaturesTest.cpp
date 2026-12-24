@@ -111,6 +111,25 @@ int main() {
   if (shrink() != AppliedResult::Positive || trial.layoutResult[0].acceptedWidth != 530 ||
       trial.textLineWidth != 530 || trial.fontFeatures != shorter || !trial.acceptedWordBuffers.at(0))
     throw std::runtime_error("Accepted word trial did not update width, features and glyphs together");
+  // Reuse the same window with and without a local feature. A stale mask or
+  // a glyph left in the scratch buffer would change the second advance.
+  PageShapePlans plans;
+  JustInfo context{.desiredWidth = 520, .textLineWidth = 600, .stretchWindows = stretchWindows(text.wordInfos),
+                   .stretchPlans = &plans, .font = font, .layout = &provider};
+  if (tryApplyFeatures(0, text, context, shorter, false, nullptr, true) != AppliedResult::Positive ||
+      context.textLineWidth != 530)
+    throw std::runtime_error("Missing contextual feature");
+  context.desiredWidth = 650;
+  if (tryApplyFeatures(0, text, context, {}) != AppliedResult::Positive ||
+      context.stretchWindows.front().acceptedWidth != 600 || context.textLineWidth != 600)
+    throw std::runtime_error("Previous contextual trial leaked into the next measurement");
+  const auto tag = HB_TAG('m', 'k', 'm', 'k');
+  if (!plans.slot(font, {{tag, 0, 4, 5}}) ||
+      plans.slot(font, {{tag, 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END}}) ||
+      plans.slot(font, {{tag, 1, 0, 1}}))
+    throw std::runtime_error("Only local ranges may differ when reusing a shaping plan");
+  hb_font_changed(font);
+  if (plans.slot(font, {{tag, 0, 0, 1}})) throw std::runtime_error("Reused plan after the font changed");
   exclude({"mark"}, 570);
   exclude({"mkmk"}, 530);
   exclude({"mark", "mkmk"}, 500);

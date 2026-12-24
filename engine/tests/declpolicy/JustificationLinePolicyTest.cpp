@@ -1,6 +1,6 @@
 #include "../../src/justify/declpolicy/JustificationLinePolicy.h"
 #include "../../src/justify/JustificationShaping.h"
-#include "../../src/justify/declpolicy/DeclPolicyAdapter.h"
+#include "../../src/justify/declpolicy/CandidatePool.h"
 
 #include <algorithm>
 #include <cmath>
@@ -111,10 +111,34 @@ int main() {
   ok &= expect(scopedResult.xScale == 1, "stretch none handles empty lines");
   scopedResult = executeLineJustificationPolicy({}, {}, {1000, 1000, 100, 0, 0}, backend);
   ok &= expect(scopedResult.operation == LineJustificationOperation::None, "exact-fit lines have no stretch or shrink operation");
-  ok &= expect(near(quantizeProportionalParameter(3.141, 0, 20, 16), 3.125), "default proportional grid rounds expansion downward to a sixteenth");
-  ok &= expect(near(quantizeProportionalParameter(3.141, 0, 20, 0), 3.141), "zero subdivisions disable proportional quantization");
-  ok &= expect(near(quantizeProportionalParameter(3.141, 3.13, 20, 16), 3.13), "quantization never crosses the accepted minimum endpoint");
-  ok &= expect(near(quantizeProportionalParameter(-0.141, 0, -0.2, 100), -0.14), "decreasing shrink ranges round toward the uncompressed endpoint");
+  const auto quantize = [](double value, double from, double to, unsigned subdivisions) {
+    JustificationCandidate candidate{.parameters = {{.minimumValue = from, .maximumValue = to}}};
+    return justificationCandidateParameterValue(candidate, 0, (value - from) / (to - from), subdivisions);
+  };
+  ok &= expect(near(quantize(3.141, 0, 20, 16), 3.125), "default proportional grid rounds expansion downward to a sixteenth");
+  ok &= expect(near(quantize(3.141, 0, 20, 0), 3.141), "zero subdivisions disable proportional quantization");
+  ok &= expect(near(quantize(3.141, 3.13, 20, 16), 3.13), "quantization never crosses the accepted minimum endpoint");
+  ok &= expect(near(quantize(-0.141, 0, -0.2, 100), -0.14), "decreasing shrink ranges round toward the uncompressed endpoint");
+
+  // The two halves of a baseline join must keep their original proportions.
+  auto growth = [](double scale) { return 100 * scale + 50 * scale; };
+  ok &= expect(near(fitBaselineRatio(151, 16, growth), 1), "baseline fits without a retry");
+  ok &= expect(near(fitBaselineRatio(80, 16, growth), 0.5), "baseline retries both halves on the same grid");
+  ok &= expect(near(fitBaselineRatio(80, 0, growth), 0.528), "unquantized baseline retains fitting margin");
+  ok &= expect(fitBaselineRatio(1, 16, growth) == 0, "baseline does not round up beyond a tiny budget");
+  ok &= expect(fitBaselineRatio(100, 16, [](double) { return -1; }) == 0, "baseline cannot shrink a word");
+
+  std::vector<WidthShare> shares{{10, 4}, {100, 2}, {100, 1}, {0, 10}};
+  distributeWidth(shares, 70);
+  ok &= expect(near(shares[0].ratio(), 1) && near(shares[1].ratio(), 0.4) &&
+               near(shares[2].ratio(), 0.2) && shares[3].ratio() == 0,
+               "redistribute spare width after the first candidate saturates");
+  distributeWidth(shares, 300);
+  ok &= expect(near(shares[0].allocated + shares[1].allocated + shares[2].allocated, 210),
+               "leave excess width to the next stage");
+  distributeWidth(shares, 0);
+  ok &= expect(std::ranges::all_of(shares, [](const auto& share) { return share.allocated == 0; }),
+               "an empty budget clears previous allocations");
   const auto stretch = stretchFixture();
   const auto standardShrink = standardShrinkFixture();
   const std::vector<LinePolicyStep> repeatedStage{

@@ -1,15 +1,16 @@
 #pragma once
 
-#include <vector>
+#include <optional>
+#include <set>
+#include <span>
 #include <string_view>
+#include <vector>
 
 #include <digitalkhatt/justify/declpolicy/JustificationCandidate.h>
 
 #include "../FeatureJustifierInternal.h"
 
 namespace digitalkhatt::justify::decl {
-
-double quantizeProportionalParameter(double value, double from, double to, unsigned subdivisions);
 
 // Runs the declarative policy catalog over one line: converts the shaped
 // glyphs to facts, asks the policy engine for candidate sites, and lets the
@@ -23,5 +24,21 @@ bool applyDeclPolicyStage(const runtime::LineTextInfo& lineTextInfo, runtime::Ju
 // Reuse recognized glyphs across candidate pools until an action is accepted.
 // Collecting candidates never commits features or records a selection.
 std::vector<JustificationCandidate> collectDeclPolicyStageCandidates(const runtime::LineTextInfo& lineTextInfo, runtime::JustInfo& justInfo, std::span<const PolicyPhase> phases);
+
+// The allocator requests actual glyph measurements and commits through this
+// adapter. Buffers, feature replay and glyph parameters stay on this side.
+struct PoolShaper {
+  const runtime::LineTextInfo& text;
+  runtime::JustInfo& info;
+
+  bool measure(JustificationCandidate& candidate, CandidateWidthMode mode) const;
+  FixedSlotActionResult commit(const JustificationCandidate& candidate, double ratio, unsigned quantization) const;
+
+  bool supportsBaseline(int site, GlyphAxisId axis, double maximum) const;
+  double applyBaseline(const runtime::FeatureMap& endpoints, const std::set<int>& words, double available, unsigned quantization) const;
+
+  bool canResume(const runtime::StageOpportunity& opportunity) const;
+  std::optional<runtime::StageOpportunity> capture(const JustificationCandidate& candidate) const;
+};
 
 }  // namespace digitalkhatt::justify::decl

@@ -140,6 +140,8 @@ struct StageOpportunity {
   std::vector<double> expectedAttributes;
 };
 
+struct PageShapePlans;
+
 struct JustInfo {
   FeatureMap fontFeatures = {};
   // Initial connection spacing is a separate layer, not an accepted action.
@@ -153,6 +155,10 @@ struct JustInfo {
   std::vector<LayoutResult> layoutResult;
   // Feature stretching includes the neighboring bases and their marks in each measurement.
   std::vector<StretchWindow> stretchWindows;
+  // Scratch space for one line. No trial glyphs or features survive a new measurement.
+  ShapingBuffer stretchBuffer;
+  std::vector<hb_feature_t> stretchFeatures;
+  PageShapePlans* stretchPlans = nullptr;
   hb_font_t* font;
   const FeatureJustificationLayout* layout = nullptr;
   const CompiledJustificationCatalog* catalog = nullptr;

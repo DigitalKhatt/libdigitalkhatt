@@ -31,6 +31,26 @@ bool isShrinkFeature(std::string_view tag);
 bool hasShrinkFeatures(hb_face_t* face);
 std::vector<StretchWindow> stretchWindows(const std::vector<WordInfo>& words);
 
+// Reuse plans for contextual trials on one page. The page owns the font
+// and outlives these references. No text, assignments or widths are cached.
+struct PageShapePlans {
+  struct Destroy {
+    void operator()(hb_shape_plan_t* plan) const { hb_shape_plan_destroy(plan); }
+  };
+  using Plan = std::unique_ptr<hb_shape_plan_t, Destroy>;
+  using Key = std::vector<hb_feature_t>;
+  struct Less {
+    bool operator()(const Key& a, const Key& b) const;
+  };
+
+  Plan& slot(hb_font_t* font, const Key& key);
+
+ private:
+  hb_font_t* font_ = nullptr;
+  unsigned serial_ = 0;
+  std::map<Key, Plan, Less> plans_;
+};
+
 // Splits the line into words at spaces and words into joining subwords,
 // recording where the bases are.  Every policy addresses glyphs through the
 // indexes this produces. Word tokens classify a verse by its first character

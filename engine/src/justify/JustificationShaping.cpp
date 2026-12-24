@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #include "hb-buffer.hh"
@@ -305,8 +306,29 @@ static void applyAttachments(std::u16string_view text, hb_font_t* font, hb_buffe
   }
 }
 
+static bool isGlobal(const hb_feature_t& feature) {
+  return feature.start == HB_FEATURE_GLOBAL_START && feature.end == HB_FEATURE_GLOBAL_END;
+}
+
+bool PageShapePlans::Less::operator()(const Key& a, const Key& b) const {
+  // HarfBuzz plans distinguish global and local features. Local ranges
+  // belong to the execution, so moving a feature does not need a new plan.
+  const auto id = [](const hb_feature_t& f) { return std::tuple{f.tag, f.value, isGlobal(f)}; };
+  return std::ranges::lexicographical_compare(a, b, {}, id, id);
+}
+
+PageShapePlans::Plan& PageShapePlans::slot(hb_font_t* font, const Key& key) {
+  const auto serial = hb_font_get_serial(font);
+  if (font_ != font || serial_ != serial) {
+    plans_.clear();
+    font_ = font;
+    serial_ = serial;
+  }
+  return plans_[key];
+}
+
 static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsigned start, int length,
-                       std::span<const hb_feature_t> features) {
+                       std::span<const hb_feature_t> features, PageShapePlans* plans = nullptr) {
   hb_buffer_set_segment_properties(buffer, &savedprops);
   hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
   // Supplying the source line preserves Arabic joining across a cut. Clusters
@@ -315,10 +337,7 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
   // The OpenType planner sorts by tag and sizes each mask for the
   // largest local value. Reuse plans across different assignments, but
   // always execute the original ranges, including overlapping ones.
-  const auto global = [](const hb_feature_t& f) {
-    return f.start == HB_FEATURE_GLOBAL_START && f.end == HB_FEATURE_GLOBAL_END;
-  };
-  if (features.size() < 2 || std::all_of(features.begin(), features.end(), global)) {
+  if (!plans && (features.size() < 2 || std::ranges::all_of(features, isGlobal))) {
     hb_shape(font, buffer, features.data(), features.size());
     return;
   }
@@ -330,7 +349,7 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
         [](const hb_feature_t& entry, hb_tag_t tag) { return entry.tag < tag; });
     if (it == key.end() || it->tag != feature.tag) {
       key.insert(it, feature);
-    } else if (global(*it) || global(feature)) {
+    } else if (isGlobal(*it) || isGlobal(feature)) {
       // Repeated global settings and local overrides are order-dependent.
       hb_shape(font, buffer, features.data(), features.size());
       return;
@@ -338,11 +357,14 @@ static void shapeRange(hb_buffer_t* buffer, hb_font_t* font, TextView text, unsi
       it->value = std::max(it->value, feature.value);
     }
   }
-  unsigned count = 0;
-  const int* coords = hb_font_get_var_coords_normalized(font, &count);
-  auto* plan = hb_shape_plan_create_cached2(hb_font_get_face(font), &savedprops, key.data(), key.size(), coords, count, nullptr);
-  hb_shape_plan_execute(plan, font, buffer, features.data(), features.size());
-  hb_shape_plan_destroy(plan);
+  PageShapePlans::Plan temporary;
+  auto& plan = plans ? plans->slot(font, key) : temporary;
+  if (!plan) {
+    unsigned count = 0;
+    const int* coords = hb_font_get_var_coords_normalized(font, &count);
+    plan.reset(hb_shape_plan_create_cached2(hb_font_get_face(font), &savedprops, key.data(), key.size(), coords, count, nullptr));
+  }
+  hb_shape_plan_execute(plan.get(), font, buffer, features.data(), features.size());
 }
 
 hb_buffer_t* shape(TextView text, hb_font_t* font, std::span<const hb_feature_t> features, const FeatureJustificationLayout* layout, const vector<GlyphParameterAssignment>& parameters, bool dependentMarks, LineJustificationOperation operation) {
@@ -537,14 +559,18 @@ double acceptedWordWidth(const LineTextInfo& line, JustInfo& info, int wordIndex
   return *width;
 }
 
-static double stretchWidth(TextView line, const StretchWindow& window, const JustInfo& info,
+static double stretchWidth(TextView line, const StretchWindow& window, JustInfo& info,
                            const FeatureMap& assigned) {
-  vector<hb_feature_t> features;
+  auto& features = info.stretchFeatures;
+  features.clear();
   for (auto it = assigned.lower_bound(window.startIndex); it != assigned.end() && it->first < window.endIndex; ++it)
     for (const auto& feature : it->second)
       features.push_back(characterFeature(feature, static_cast<unsigned>(it->first)));
-  ShapingBuffer buffer(hb_buffer_create());
-  shapeRange(buffer.get(), info.font, line, window.startIndex, window.endIndex - window.startIndex, measurementFeatures(features, info.layout));
+  auto& buffer = info.stretchBuffer;
+  if (buffer) hb_buffer_clear_contents(buffer.get());
+  else buffer.reset(hb_buffer_create());
+  shapeRange(buffer.get(), info.font, line, window.startIndex, window.endIndex - window.startIndex,
+             measurementFeatures(features, info.layout), info.stretchPlans);
   return getBufferWidth(buffer.get());
 }
 

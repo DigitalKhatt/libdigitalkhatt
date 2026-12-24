@@ -94,6 +94,8 @@ option(DIGITALKHATT_ENABLE_LEGACY_JUSTIFIERS
 
 add_library(digitalkhatt_justify
   src/justify/declpolicy/FixedSlotDfa.cpp
+  src/justify/declpolicy/CandidatePool.cpp
+  src/justify/declpolicy/CandidatePool.h
   src/justify/declpolicy/DeclPolicyJustifier.cpp
   src/justify/declpolicy/SelectionRecords.h
   src/justify/declpolicy/DeclPolicyPageJustifier.cpp

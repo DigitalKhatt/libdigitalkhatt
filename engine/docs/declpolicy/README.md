@@ -539,16 +539,19 @@ The evaluator reaches the outside world only through
 `JustificationStagingBackend` -- eight methods covering staged reads, merges,
 clears, attachment resolution and commit -- so a backend that writes
 `left_tatweel` instead of `cv01` is a drop-in replacement driving the same
-catalog, evaluator and DFA. `FeatureStagingBackend` in `src/justify/declpolicy/DeclPolicyAdapter.cpp`
-is the cvXX implementation; it owns no policy.  The engine has its own page
-entry point, `DeclPolicyPageJustifier::justifyPage`
-(`src/justify/declpolicy/DeclPolicyPageJustifier.cpp`), which runs the declarative policy
-and nothing else; `FeatureJustifier::justifyPageUsingFeatures` keeps the four
-hand-written regex policies.  The two share line analysis, shaping and
-measurement through `src/justify/JustificationShaping.h`, so a line no policy
-touches lays out identically through either. The interface's `applyLookup`
-binds an action to one slot of a contextual match and applies a lookup there
-the way contextual OpenType rules do.
+catalog, evaluator and DFA. In `src/justify/declpolicy/DeclPolicyAdapter.cpp`,
+`FeatureStagingBackend` stages feature changes and native parameters.
+`applyLookup` applies a lookup to a particular slot of a contextual match.
+`PoolShaper` handles glyph measurements and commits accepted trials.
+`CandidatePool.cpp` fits baseline connections at a shared ratio and divides
+the remaining width among weighted candidates. Failed trials release their
+tentative width and selection records before the next pass.
+
+`DeclPolicyPageJustifier::justifyPage` owns the page font. Contextual measurements
+reuse HarfBuzz plans for that page and clear their work buffer between trials.
+Each trial still shapes its original feature ranges and neighboring bases.
+Changes to the font serial invalidate the plans. The optional legacy justifiers
+share line analysis and shaping through `src/justify/JustificationShaping.h`.
 
 An action stretches a glyph by applying a named GSUB lookup at a slot --
 `lookup $1 justify.stretch_left clamp 6;` -- the way a contextual OpenType rule applies a

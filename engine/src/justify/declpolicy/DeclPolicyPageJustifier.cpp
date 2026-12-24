@@ -90,7 +90,7 @@ class ShapingLineBackend final : public decl::LineJustificationBackend {
 
 JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, double fontSizeLineWidthRatio, int spaceWidth, const CompiledLineRecipe& stretchPolicy,
                              const CompiledLineRecipe& shrinkPolicy, FeatureJustificationLayout& layout,
-                             int lineIndex, runtime::ShapingBuffer measurement) {
+                             int lineIndex, runtime::ShapingBuffer measurement, runtime::PageShapePlans& plans) {
   const auto* catalog = layout.justificationCatalog();
   const double desiredWidth = kFontSize / fontSizeLineWidthRatio;
   if (!measurement) measurement = shapeForMeasurement(lineTextInfo.lineText, font, {}, &layout);
@@ -100,6 +100,7 @@ JustResultByLine justifyLine(const LineTextInfo& lineTextInfo, hb_font_t* font, 
                     .desiredWidth = desiredWidth,
                     .textLineWidth = currentLineWidth,
                     .initialLineWidth = currentLineWidth,
+                    .stretchPlans = &plans,
                     .font = font,
                     .layout = &layout,
                     .catalog = catalog,
@@ -163,6 +164,7 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     thread_local digitalkhatt::tajweed::TajweedService tajweedService;
     tajweedResults = tajweedService.applyTajweedByPage(lines, mushafLayout.find("indopak") != std::string::npos);
   }
+  runtime::PageShapePlans plans;
   vector<LineLayoutInfo> page;
   page.reserve(lines.size());
   int currentyPos = layout_.topSpace() << layout_.scaleBy();
@@ -174,7 +176,8 @@ std::vector<LineLayoutInfo> DeclPolicyPageJustifier::justifyPage(double emScale,
     JustResultByLine result;
     if (treatment.justify) {
       const double ratio = targetWidth != 0 ? static_cast<double>(kFontSize) * emScale / targetWidth : 1;
-      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_, static_cast<int>(index), std::move(measurements[index]));
+      result = justifyLine(lineTextInfo, justifyFont.get(), ratio * fontRatio, spaceWidth, stretch, shrink, layout_,
+                           static_cast<int>(index), std::move(measurements[index]), plans);
     } else {
       result.simpleSpacing = result.ayaSpacing = spaceWidth;
       result.xScale = 1;

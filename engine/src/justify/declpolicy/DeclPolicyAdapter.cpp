@@ -1,9 +1,8 @@
 #include "DeclPolicyAdapter.h"
+#include "CandidatePool.h"
 #include "NativeParameterAttribute.h"
-#include "SelectionRecords.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -11,7 +10,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 #include <hb-ot.h>
@@ -25,13 +23,6 @@
 #include "../JustificationShaping.h"
 
 namespace digitalkhatt::justify::decl {
-
-double quantizeProportionalParameter(double value, double from, double to, unsigned subdivisions) {
-  if (subdivisions == 0) return value;
-  const auto scaled = value * subdivisions;
-  const auto snapped = to >= from ? std::floor(scaled + 1e-12) / subdivisions : std::ceil(scaled - 1e-12) / subdivisions;
-  return std::clamp(snapped, std::min(from, to), std::max(from, to));
-}
 
 namespace {
 
@@ -540,29 +531,8 @@ std::vector<JustificationCandidate> collectDeclPolicyStageCandidates(const LineT
   return candidates;
 }
 
-namespace {
-
-struct CandidateKey {
-  int phase = -1;
-  int word = -1;
-  int subword = -1;
-  JustificationRuleId rule = 0;
-  int site = -1;
-  auto operator<=>(const CandidateKey&) const = default;
-};
-
-CandidateKey candidateKey(const JustificationCandidate& candidate) {
-  const auto site = candidate.matchOffset >= 0 && candidate.matchOffset < static_cast<int>(candidate.context.size()) ? candidate.context[candidate.matchOffset].indexInLine : -1;
-  return {candidate.priorityBand, candidate.wordIndex, candidate.subwordIndex, candidate.rule, site};
-}
-
-SelectionSite candidateSite(const SelectionPolicy& selection, const JustificationCandidate& candidate) {
-  return {selection, selectedRule(selection, candidate.rule),
-          {candidate.subwordIndex, candidate.context.at(candidate.matchOffset).baseIndex}};
-}
-
-FixedSlotActionResult commitCandidate(const LineTextInfo& lineTextInfo, JustInfo& justInfo, const JustificationCandidate& candidate, double ratio, unsigned parameterQuantization) {
-  FeatureStagingBackend backend(lineTextInfo, justInfo, *justInfo.catalog);
+FixedSlotActionResult PoolShaper::commit(const JustificationCandidate& candidate, double ratio, unsigned parameterQuantization) const {
+  FeatureStagingBackend backend(text, info, *info.catalog);
   backend.beginTransaction();
   for (const auto site : candidate.clearedSites) backend.clear(site);
   for (const auto& substitution : candidate.substitutions) backend.applyLookup(substitution.site, substitution.lookup);
@@ -573,6 +543,8 @@ FixedSlotActionResult commitCandidate(const LineTextInfo& lineTextInfo, JustInfo
   }
   return backend.commitTransaction(candidate.wordIndex);
 }
+
+namespace {
 
 std::optional<runtime::ContinuationGlyphState> continuationGlyphState(const LineTextInfo& text, const JustInfo& info, int word, int site) {
   hb_buffer_t* buffer = info.recognitionBuffer;
@@ -586,7 +558,9 @@ std::optional<runtime::ContinuationGlyphState> continuationGlyphState(const Line
   return runtime::ContinuationGlyphState{glyph->codepoint, info.layout->glyphParameters(*glyph, 0, 0)};
 }
 
-bool continuationOpportunityValid(const LineTextInfo& text, const JustInfo& info, const runtime::StageOpportunity& opportunity) {
+}  // namespace
+
+bool PoolShaper::canResume(const runtime::StageOpportunity& opportunity) const {
   for (const auto& [site, expected] : opportunity.expectedGlyphs) {
     const auto current = continuationGlyphState(text, info, opportunity.candidate.wordIndex, site);
     if (!current || current->codepoint != expected.codepoint) return false;
@@ -615,383 +589,73 @@ bool continuationOpportunityValid(const LineTextInfo& text, const JustInfo& info
   return std::any_of(matches.begin(), matches.end(), [&](const auto& match) { return match.ruleId == opportunity.candidate.rule && match.first == static_cast<std::size_t>(opportunity.candidate.matchOffset); });
 }
 
-void rememberStageOpportunity(const LineTextInfo& text, const JustInfo& info, const JustificationCandidate& fullCandidate, std::vector<runtime::StageOpportunity>& opportunities) {
+std::optional<runtime::StageOpportunity> PoolShaper::capture(const JustificationCandidate& fullCandidate) const {
   runtime::StageOpportunity saved{fullCandidate, {}, {}};
+  // The next stage will measure its own endpoints against the accepted word.
+  saved.candidate.minimumWidthDelta.reset();
+  saved.candidate.maximumWidthDelta.reset();
   for (const auto& parameter : fullCandidate.parameters) {
     const auto glyph = continuationGlyphState(text, info, fullCandidate.wordIndex, parameter.site);
-    if (!glyph) return;
+    if (!glyph) return std::nullopt;
     saved.expectedGlyphs.insert_or_assign(parameter.site, *glyph);
     const auto found = info.fontFeatures.find(parameter.site);
-    if (found == info.fontFeatures.end()) return;
+    if (found == info.fontFeatures.end()) return std::nullopt;
     const auto attribute = std::find_if(found->second.begin(), found->second.end(), [&](const auto& value) { return value.name == info.catalog->attributes.at(parameter.attribute); });
-    if (attribute == found->second.end()) return;
+    if (attribute == found->second.end()) return std::nullopt;
     saved.expectedAttributes.push_back(attribute->value);
   }
-  const auto found = std::find_if(opportunities.begin(), opportunities.end(), [&](const auto& entry) { return candidateKey(entry.candidate) == candidateKey(fullCandidate); });
-  if (found == opportunities.end()) opportunities.push_back(std::move(saved));
-  else *found = std::move(saved);
+  return saved;
 }
 
-bool measureCandidate(const LineTextInfo& lineTextInfo, JustInfo& justInfo, JustificationCandidate& candidate, CandidateWidthMode candidateWidth) {
-  FeatureStagingBackend backend(lineTextInfo, justInfo, *justInfo.catalog, candidateWidth);
+bool PoolShaper::measure(JustificationCandidate& candidate, CandidateWidthMode mode) const {
+  FeatureStagingBackend backend(text, info, *info.catalog, mode);
   return measureJustificationCandidate(candidate, backend);
 }
 
-void traceCandidateDecision(const JustInfo& justInfo, std::span<const PolicyPhase> phases, const JustificationCandidate& candidate, int pass, std::string_view decision, std::string_view reason, double remainingWidth, double ratio, unsigned parameterQuantization) {
-  if (!justInfo.layout->justificationTracingEnabled()) return;
-  JustificationDecisionTrace trace;
-  trace.lineIndex = justInfo.lineIndex;
-  trace.pass = pass;
-  trace.priorityBand = candidate.priorityBand;
-  if (candidate.priorityBand >= 0 && candidate.priorityBand < static_cast<int>(phases.size())) {
-    const auto selectionIndex = phases[candidate.priorityBand].selection;
-    if (selectionIndex < justInfo.catalog->selections.size()) trace.selection = justInfo.catalog->selections[selectionIndex].name;
-  }
-  const auto rule = std::find_if(justInfo.catalog->rules.begin(), justInfo.catalog->rules.end(), [&](const auto& value) { return value.id == candidate.rule; });
-  if (rule != justInfo.catalog->rules.end()) trace.rule = rule->name;
-  trace.wordIndex = candidate.wordIndex;
-  trace.subwordIndex = candidate.subwordIndex;
-  trace.site = candidateKey(candidate).site;
-  trace.subwordLength = candidate.subwordLength;
-  trace.connectionAfter = candidate.connectionAfter;
-  trace.occurrence = candidate.occurrence;
-  trace.baseWeight = candidate.baseWeight;
-  trace.occurrenceAdjustment = candidate.occurrenceAdjustment;
-  trace.subwordLengthAdjustment = candidate.subwordLengthAdjustment;
-  trace.centralityAdjustment = candidate.centralityAdjustment;
-  trace.wordPositionAdjustment = candidate.wordPositionAdjustment;
-  trace.score = candidate.weight;
-  trace.minimumWidthDelta = candidate.minimumWidthDelta;
-  trace.maximumWidthDelta = candidate.maximumWidthDelta;
-  trace.remainingWidth = remainingWidth;
-  trace.appliedRatio = ratio;
-  trace.decision = decision;
-  trace.reason = reason;
-  const bool applies = trace.decision == "selected" || trace.decision == "applied" || trace.reason.starts_with("commit_");
-  for (std::size_t index = 0; index < candidate.parameters.size(); ++index) {
-    const auto& parameter = candidate.parameters[index];
-    const auto appliedValue = applies ? justificationCandidateParameterValue(candidate, index, ratio, parameterQuantization) : parameter.initialValue;
-    trace.parameters.push_back({parameter.site, justInfo.catalog->attributes.at(parameter.attribute), parameter.initialValue, parameter.minimumValue, parameter.maximumValue, appliedValue});
-  }
-  justInfo.layout->traceJustificationDecision(trace);
+bool PoolShaper::supportsBaseline(int site, GlyphAxisId axis, double maximum) const {
+  const auto glyph = glyphStateAtSite(info, info.fontFeatures, info.substitutions, site);
+  if (!glyph || glyph->parameters.value(axis) != 0) return false;
+  const auto limit = info.layout->glyphParameterMaximum(glyph->codepoint, axis);
+  return limit && *limit >= maximum;
 }
 
-void distributeCandidateWidth(const std::vector<const JustificationCandidate*>& candidates, double available, std::vector<double>& allocations, double direction) {
-  allocations.assign(candidates.size(), 0);
-  std::vector<std::size_t> active;
-  active.reserve(candidates.size());
-  for (std::size_t index = 0; index < candidates.size(); ++index) {
-    const auto capacity = direction * (*candidates[index]->maximumWidthDelta - *candidates[index]->minimumWidthDelta);
-    if (capacity > 0) active.push_back(index);
-  }
-  while (available > 0.000001 && !active.empty()) {
-    double totalWeight = 0;
-    for (const auto index : active) totalWeight += candidates[index]->weight;
-    const auto unit = available / totalWeight;
-    std::vector<std::size_t> remaining;
-    bool saturated = false;
-    for (const auto index : active) {
-      const auto capacity = direction * (*candidates[index]->maximumWidthDelta - *candidates[index]->minimumWidthDelta);
-      const auto room = capacity - allocations[index];
-      const auto share = unit * candidates[index]->weight;
-      if (room <= share + 0.000001) {
-        allocations[index] += room;
-        available -= room;
-        saturated = true;
-      } else {
-        remaining.push_back(index);
-      }
-    }
-    if (!saturated) {
-      for (const auto index : active) allocations[index] += unit * candidates[index]->weight;
-      break;
-    }
-    active = std::move(remaining);
-  }
-}
-
-// Baseline spacing is collected once, including adjacent connections. It has
-// no substitutions or records and remains invisible to normal action reads.
-// Merge by (site, axis), then shape whole words: individual candidate widths
-// cannot account for two sides of the same glyph being adjusted together.
-bool applyBaselinePoolStage(const LineTextInfo& text, JustInfo& info, std::span<const PolicyPhase> phases, unsigned quantization) {
-  const double available = info.desiredWidth - info.textLineWidth;
-  if (available <= 0) return false;
-  if (!info.layout->supportsGlyphParameters()) throw std::runtime_error("baseline_pool requires native glyph parameters");
-  const auto candidates = collectDeclPolicyStageCandidates(text, info, phases);
-  FeatureMap endpoints;
-  std::set<int> words;
-  vector<const JustificationCandidate*> accepted;
-  for (const auto& candidate : candidates) {
-    if (!candidate.clearedSites.empty() || !candidate.substitutions.empty()) throw std::runtime_error("baseline_pool actions must not clear or substitute glyphs");
-    bool eligible = !candidate.parameters.empty();
-    for (const auto& parameter : candidate.parameters) {
-      const auto axis = info.catalog->attributeAxes.at(parameter.attribute);
-      if (axis == NoGlyphAxis || !std::isfinite(parameter.maximumValue) || parameter.maximumValue <= 0) throw std::runtime_error("baseline_pool requires native vary ranges to a positive finite endpoint");
-      const auto glyph = glyphStateAtSite(info, info.fontFeatures, info.substitutions, parameter.site);
-      const auto maximum = glyph ? info.layout->glyphParameterMaximum(glyph->codepoint, axis) : std::nullopt;
-      // Earlier stages may already have stretched either side. Skip the
-      // whole connection, without replacing or adding to its accepted values.
-      if (parameter.minimumValue != 0 || !glyph || glyph->parameters.value(axis) != 0 || !maximum || *maximum < parameter.maximumValue) eligible = false;
-    }
-    if (!eligible) {
-      traceCandidateDecision(info, phases, candidate, 0, "rejected", "baseline_unsupported_or_nonzero", available, 0, 0);
-      continue;
-    }
-    for (const auto& parameter : candidate.parameters) {
-      auto& values = endpoints[parameter.site];
-      const auto axis = info.catalog->attributeAxes.at(parameter.attribute);
-      const auto found = std::find_if(values.begin(), values.end(), [&](const auto& value) { return value.axis == axis; });
-      if (found == values.end()) values.push_back({info.catalog->attributes.at(parameter.attribute), parameter.maximumValue, axis});
-      else if (found->value != parameter.maximumValue) throw std::runtime_error("baseline_pool has conflicting endpoints for the same glyph axis");
-    }
-    words.insert(candidate.wordIndex);
-    accepted.push_back(&candidate);
-  }
-  if (words.empty()) return false;
-
-  // Quantize the common ratio, not each side separately, so the ascendant
-  // half-length relation remains exact even when the line has little room.
-  double ratio = 1;
-  for (int attempt = 0; attempt < 16 && ratio > 0; ++attempt) {
-    auto baseline = info.baselineFeatures;
+// Shape whole words. Independent deltas cannot account for both sides of
+// a shared glyph changing together. Only install the buffers of a fitting trial.
+double PoolShaper::applyBaseline(const FeatureMap& endpoints, const std::set<int>& words, double available, unsigned quantization) const {
+  vector<ShapingBuffer> buffers(text.wordInfos.size());
+  vector<double> widths(text.wordInfos.size());
+  FeatureMap baseline;
+  double delta = 0;
+  const double ratio = fitBaselineRatio(available, quantization, [&](double scale) {
+    baseline = info.baselineFeatures;
     for (const auto& [site, values] : endpoints) {
       for (auto value : values) {
-        value.value *= ratio;
+        value.value *= scale;
         baseline[site].push_back(std::move(value));
       }
     }
-    vector<ShapingBuffer> buffers(text.wordInfos.size());
-    vector<double> widths(text.wordInfos.size());
-    double delta = 0;
-    bool nonShrinking = true;
+    delta = 0;
     for (const auto word : words) {
-      widths[word] = getWordWidth(text.wordInfos[word], info.fontFeatures, info.font, &buffers[word], info.layout, info.globalFeatures, info.substitutions, baseline);
-      const double wordDelta = widths[word] - acceptedWordWidth(text, info, word);
-      nonShrinking &= wordDelta >= 0;
-      delta += wordDelta;
+      widths[word] = getWordWidth(text.wordInfos[word], info.fontFeatures, info.font, &buffers[word],
+                                  info.layout, info.globalFeatures, info.substitutions, baseline);
+      const double growth = widths[word] - acceptedWordWidth(text, info, word);
+      if (growth < 0) return 0.0;
+      delta += growth;
     }
-    if (nonShrinking && delta > 0 && delta < available) {
-      info.baselineFeatures = std::move(baseline);
-      info.textLineWidth += delta;
-      info.acceptedWordBuffers.resize(text.wordInfos.size());
-      for (const auto word : words) {
-        info.layoutResult[word].acceptedWidth = widths[word];
-        info.acceptedWordBuffers[word] = std::move(buffers[word]);
-      }
-      info.declPolicyState.currentGlyphs.clear();
-      for (const auto* candidate : accepted) traceCandidateDecision(info, phases, *candidate, 0, "applied", "baseline_spacing", available, ratio, 0);
-      return false;
+    return delta;
+  });
+  if (ratio > 0) {
+    info.baselineFeatures = std::move(baseline);
+    info.textLineWidth += delta;
+    info.acceptedWordBuffers.resize(text.wordInfos.size());
+    for (const auto word : words) {
+      info.layoutResult[word].acceptedWidth = widths[word];
+      info.acceptedWordBuffers[word] = std::move(buffers[word]);
     }
-    if (!nonShrinking || delta <= 0) break;
-    ratio *= std::min(0.95, available / delta * 0.99);
-    if (quantization) ratio = std::floor(ratio * quantization) / quantization;
+    info.declPolicyState.currentGlyphs.clear();
   }
-  for (const auto* candidate : accepted) traceCandidateDecision(info, phases, *candidate, 0, "rejected", "baseline_does_not_fit", available, 0, 0);
-  return false;
+  return ratio;
 }
-
-constexpr double candidateWidthReserve = 0.5;
-
-double capCandidateRatioToRemainingWidth(const JustificationCandidate& candidate, double ratio, double remainingWidth, double direction) {
-  const auto capacity = direction * (*candidate.maximumWidthDelta - *candidate.minimumWidthDelta);
-  if (capacity <= 0) return 0;
-  const auto ratioThatFits = std::clamp((remainingWidth - direction * *candidate.minimumWidthDelta - candidateWidthReserve) / capacity, 0.0, 1.0);
-  return std::min(ratio, ratioThatFits);
-}
-
-bool applyCandidatePoolStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, std::span<const PolicyPhase> phases, unsigned parameterQuantization, CandidateWidthMode candidateWidth, StageContinuation continuation = {}, std::vector<runtime::StageOpportunity>* opportunities = nullptr) {
-  std::map<CandidateKey, int> repetitions;
-  std::set<CandidateKey> blocked;
-  std::vector<int> phaseTotals(phases.size());
-  std::map<int, int> wordTotals;
-  std::map<std::pair<int, int>, int> subwordTotals;
-  int pass = 0;
-  // Work in positive amounts of the requested change; retain signed deltas
-  // in candidates and traces so native shrinking ranges remain decreasing.
-  const double direction = justInfo.desiredWidth >= justInfo.textLineWidth ? 1 : -1;
-  const auto remaining = [&] { return direction * (justInfo.desiredWidth - justInfo.textLineWidth); };
-  std::vector<JustificationCandidate> candidates;
-  bool refreshCandidates = true;
-  std::map<CandidateKey, JustificationCandidate> continuationTemplates;
-  std::set<CandidateKey> continuing;
-
-  while (remaining() > 0.000001) {
-    ++pass;
-    if (refreshCandidates) {
-      candidates = collectDeclPolicyStageCandidates(lineTextInfo, justInfo, phases);
-      if (opportunities) {
-        continuationTemplates.clear();
-        continuing.clear();
-        if (continuation.mode != StageContinuation::Mode::None) {
-          std::erase_if(*opportunities, [&](const auto& saved) {
-            if (continuationOpportunityValid(lineTextInfo, justInfo, saved)) return false;
-            traceCandidateDecision(justInfo, phases, saved.candidate, pass, "rejected", "continuation_state_changed", remaining(), 0, parameterQuantization);
-            return true;
-          });
-          for (const auto& saved : *opportunities) {
-            const auto key = candidateKey(saved.candidate);
-            std::erase_if(candidates, [&](const auto& candidate) { return candidateKey(candidate) == key; });
-            auto resumed = saved.candidate;
-            resumed.minimumWidthDelta.reset();
-            resumed.maximumWidthDelta.reset();
-            resumed.clearedSites.clear();
-            resumed.substitutions.clear();
-            std::erase_if(resumed.parameters, [](const auto& parameter) { return !parameter.continuationMaximum; });
-            for (auto& parameter : resumed.parameters) {
-              const auto& values = justInfo.fontFeatures.at(parameter.site);
-              const auto value = std::find_if(values.begin(), values.end(), [&](const auto& entry) { return entry.name == justInfo.catalog->attributes.at(parameter.attribute); })->value;
-              parameter.initialValue = parameter.minimumValue = value;
-              parameter.maximumValue = std::max(value, *parameter.continuationMaximum);
-            }
-            continuationTemplates.emplace(key, saved.candidate);
-            continuing.insert(key);
-            candidates.push_back(std::move(resumed));
-          }
-        }
-        std::erase_if(candidates, [&](auto& candidate) {
-          const auto key = candidateKey(candidate);
-          continuationTemplates.try_emplace(key, candidate);
-          if (continuation.mode == StageContinuation::Mode::None || limitJustificationCandidateContinuation(candidate, continuation)) return false;
-          traceCandidateDecision(justInfo, phases, candidate, pass, "rejected", "continuation_saturated_or_below_minimum", remaining(), 0, parameterQuantization);
-          return true;
-        });
-      }
-      std::stable_sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
-        if (left.priorityBand != right.priorityBand) return left.priorityBand < right.priorityBand;
-        return left.weight > right.weight;
-      });
-    }
-
-    int activeBand = -1;
-    std::vector<const JustificationCandidate*> accepted;
-    std::set<JustificationSiteRef> touchedSites;
-    auto trialRecords = justInfo.declPolicyState.recordsByWord;
-    if (trialRecords.empty()) trialRecords.resize(lineTextInfo.wordInfos.size());
-    auto trialPhaseTotals = phaseTotals;
-    auto trialWordTotals = wordTotals;
-    auto trialSubwordTotals = subwordTotals;
-    double mandatoryWidth = 0;
-    const auto availableWidth = remaining();
-
-    for (auto& candidate : candidates) {
-      const auto reject = [&](std::string_view reason) { traceCandidateDecision(justInfo, phases, candidate, pass, "rejected", reason, availableWidth - mandatoryWidth, 0, parameterQuantization); };
-      if (candidate.priorityBand < 0 || candidate.priorityBand >= static_cast<int>(phases.size())) {
-        reject("invalid_priority_band");
-        continue;
-      }
-      const auto& phase = phases[candidate.priorityBand];
-      const auto& selection = justInfo.catalog->selections.at(phase.selection);
-      const auto key = candidateKey(candidate);
-      if (blocked.contains(key)) {
-        reject("blocked_after_failed_commit");
-        continue;
-      }
-      if (repetitions[key] >= phase.levels) {
-        reject("repetition_limit");
-        continue;
-      }
-      if (phase.limit != 0 && trialPhaseTotals[candidate.priorityBand] >= phase.limit) {
-        reject("phase_limit");
-        continue;
-      }
-      if (phase.perWord != 0 && trialWordTotals[candidate.wordIndex] >= phase.perWord) {
-        reject("word_limit");
-        continue;
-      }
-      if (phase.perSubword != 0 && trialSubwordTotals[{candidate.wordIndex, candidate.subwordIndex}] >= phase.perSubword) {
-        reject("subword_limit");
-        continue;
-      }
-      const auto selected = candidateSite(selection, candidate);
-      if (!selected.allowed(trialRecords[candidate.wordIndex], continuing.contains(key))) {
-        reject("record_constraint");
-        continue;
-      }
-      if (activeBand != -1 && candidate.priorityBand != activeBand) {
-        reject("lower_priority_band");
-        continue;
-      }
-
-      std::set<JustificationSiteRef> candidateSites(candidate.clearedSites.begin(), candidate.clearedSites.end());
-      for (const auto& parameter : candidate.parameters) candidateSites.insert(parameter.site);
-      for (const auto& substitution : candidate.substitutions) candidateSites.insert(substitution.site);
-      if (std::any_of(candidateSites.begin(), candidateSites.end(), [&](const auto site) { return touchedSites.contains(site); })) {
-        reject("site_conflict");
-        continue;
-      }
-      if ((!candidate.minimumWidthDelta || !candidate.maximumWidthDelta) && !measureCandidate(lineTextInfo, justInfo, candidate, candidateWidth)) {
-        reject("unmeasured_width");
-        continue;
-      }
-      if (!std::isfinite(*candidate.minimumWidthDelta) || !std::isfinite(*candidate.maximumWidthDelta) ||
-          direction * *candidate.maximumWidthDelta <= 0 ||
-          (direction < 0 && (direction * *candidate.minimumWidthDelta < 0 ||
-                            direction * (*candidate.maximumWidthDelta - *candidate.minimumWidthDelta) < 0))) {
-        reject(direction > 0 ? "non_expanding" : "non_shrinking");
-        continue;
-      }
-      const double mandatoryTotal = mandatoryWidth + direction * *candidate.minimumWidthDelta;
-      if (direction < 0 ? mandatoryTotal > availableWidth : mandatoryTotal > availableWidth - 0.000001) {
-        reject("mandatory_width_does_not_fit");
-        continue;
-      }
-      if (activeBand == -1) activeBand = candidate.priorityBand;
-
-      accepted.push_back(&candidate);
-      touchedSites.insert(candidateSites.begin(), candidateSites.end());
-      mandatoryWidth += direction * *candidate.minimumWidthDelta;
-      ++trialPhaseTotals[candidate.priorityBand];
-      ++trialWordTotals[candidate.wordIndex];
-      ++trialSubwordTotals[{candidate.wordIndex, candidate.subwordIndex}];
-      selected.record(trialRecords[candidate.wordIndex]);
-    }
-
-    if (accepted.empty()) break;
-    std::vector<double> allocations;
-    distributeCandidateWidth(accepted, std::max(0.0, availableWidth - mandatoryWidth - candidateWidthReserve), allocations, direction);
-    bool changed = false;
-    bool blockedNewCandidate = false;
-    for (std::size_t index = 0; index < accepted.size(); ++index) {
-      const auto& candidate = *accepted[index];
-      const auto capacity = direction * (*candidate.maximumWidthDelta - *candidate.minimumWidthDelta);
-      const auto allocatedRatio = capacity > 0 ? std::clamp(allocations[index] / capacity, 0.0, 1.0) : 0;
-      const auto ratio = capCandidateRatioToRemainingWidth(candidate, allocatedRatio, remaining(), direction);
-      const auto reason = ratio + 0.000000000001 < allocatedRatio ? "candidate_pool_width_cap" : "candidate_pool";
-      traceCandidateDecision(justInfo, phases, candidate, pass, "selected", reason, remaining(), ratio, parameterQuantization);
-      const auto result = commitCandidate(lineTextInfo, justInfo, candidate, ratio, parameterQuantization);
-      const auto key = candidateKey(candidate);
-      if (result != FixedSlotActionResult::Positive) {
-        const auto reason = result == FixedSlotActionResult::Overflow ? "commit_overflow" : result == FixedSlotActionResult::Forbidden ? "commit_forbidden"
-                                                                                                                                       : "commit_no_change";
-        traceCandidateDecision(justInfo, phases, candidate, pass, "rejected", reason, remaining(), ratio, parameterQuantization);
-        blockedNewCandidate = blocked.insert(key).second || blockedNewCandidate;
-        continue;
-      }
-      const auto appliedReason = continuation.mode != StageContinuation::Mode::None ? (continuing.contains(key) ? "continued" : "continuation_started") : "accepted";
-      traceCandidateDecision(justInfo, phases, candidate, pass, "applied", appliedReason, remaining(), ratio, parameterQuantization);
-      changed = true;
-      ++repetitions[key];
-      ++phaseTotals[candidate.priorityBand];
-      const auto& selection = justInfo.catalog->selections.at(phases[candidate.priorityBand].selection);
-      ++wordTotals[candidate.wordIndex];
-      ++subwordTotals[{candidate.wordIndex, candidate.subwordIndex}];
-      if (justInfo.declPolicyState.recordsByWord.empty()) justInfo.declPolicyState.recordsByWord.resize(lineTextInfo.wordInfos.size());
-      candidateSite(selection, candidate).record(justInfo.declPolicyState.recordsByWord[candidate.wordIndex]);
-      if (opportunities) rememberStageOpportunity(lineTextInfo, justInfo, continuationTemplates.at(key), *opportunities);
-      justInfo.declPolicyState.currentGlyphs.clear();
-    }
-    // Failed commits release tentative width and records. Reselect before
-    // falling back; every unchanged retry excludes at least one new candidate.
-    if (!changed && !blockedNewCandidate) break;
-    // With no committed change, recognition, scores and measured endpoints
-    // remain valid. Rebuild them only after a successful commit.
-    refreshCandidates = changed;
-  }
-  return false;
-}
-
-}  // namespace
 
 bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, std::span<const PolicyPhase> phases, unsigned parameterQuantization, CandidateWidthMode candidateWidth, std::string_view retainedStage, StageContinuation continuation) {
   if (justInfo.declPolicyState.stopped) return true;
@@ -1006,13 +670,11 @@ bool applyDeclPolicyStage(const LineTextInfo& lineTextInfo, JustInfo& justInfo, 
     throw std::runtime_error(
         "declarative-policy justification requires a glyph-name provider");
   }
-  const bool continuing = continuation.mode != StageContinuation::Mode::None;
-  if (continuing && (retainedStage.empty() || !justInfo.layout->supportsGlyphParameters() || phases.empty() || std::any_of(phases.begin(), phases.end(), [](const auto& phase) { return phase.allocator != PolicyPhase::Allocator::CandidatePool; }) || justInfo.desiredWidth < justInfo.textLineWidth)) throw std::runtime_error("stage continuation requires a named native stretch candidate_pool stage");
-  if (!phases.empty() && phases.front().allocator == PolicyPhase::Allocator::CandidatePool) {
-    auto* opportunities = !retainedStage.empty() && justInfo.layout->supportsGlyphParameters() ? &justInfo.stageOpportunities[std::string(retainedStage)] : nullptr;
-    return applyCandidatePoolStage(lineTextInfo, justInfo, phases, parameterQuantization, candidateWidth, continuation, opportunities);
+  if (continuation.mode != StageContinuation::Mode::None ||
+      (!phases.empty() && phases.front().allocator != PolicyPhase::Allocator::FixedSteps)) {
+    applyCandidatePool({lineTextInfo, justInfo}, phases, parameterQuantization, candidateWidth, retainedStage, continuation);
+    return false;
   }
-  if (!phases.empty() && phases.front().allocator == PolicyPhase::Allocator::BaselinePool) return applyBaselinePoolStage(lineTextInfo, justInfo, phases, parameterQuantization);
   const bool source = usesSourceSlots(candidateWidth);
   const bool initial = justInfo.declPolicyState.currentGlyphs.empty();
   vector<BaseLocation> locations;
