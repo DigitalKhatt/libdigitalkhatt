@@ -217,7 +217,7 @@ public:
       ctx.call<void>("restore");
     }
 
-    clearAlternates();
+    trimAlternates();
 
     return -maxWidth * scale;
   }
@@ -236,6 +236,7 @@ public:
     }
   }
 
+  void trimAlternates() { layout->trimAlternates(); }
   void clearAlternates() { layout->clearAlternates(); }
 
   PageResult shapeMushafPage(int pageIndex, float fontScalePerc,

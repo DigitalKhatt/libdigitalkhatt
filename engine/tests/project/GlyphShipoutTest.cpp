@@ -112,8 +112,23 @@ void checkLayoutRanges(const std::string& runtime, const std::filesystem::path& 
           "Publishing an alternate replaced an existing named glyph");
   require(font.renderedGlyph(MPFont::AlternateScratchCode) == previousScratch,
           "Layout generation overwrote the font's scratch snapshot");
-  layout.clearAlternates();
+  GlyphParameters middle;
+  middle.set(slot, 2);
+  layout.getAlternate(code, middle, false, true);
+  layout.trimAlternates(2);
   const auto& equivalents = layout.getSubstEquivGlyphs(code);
+  require(equivalents.contains(middle) && layout.getAlternate(code, wide) == alternate,
+          "Trimming at capacity must preserve both temporary glyphs");
+  layout.trimAlternates(1);
+  require(!equivalents.contains(middle) && equivalents.at(wide) == alternate &&
+          layout.getAlternate(code, wide)->mpPath() == outline && equivalents.at(coordinates) == published,
+          "Trimming must evict the least recently used temporary glyph and only its own reference");
+  layout.getAlternate(code, middle, false, true);
+  layout.getAlternate(code, wide, false, true);
+  layout.trimAlternates(1);
+  require(!equivalents.contains(middle) && equivalents.at(wide) == alternate,
+          "A substitution-equivalent hit must refresh the temporary glyph");
+  layout.clearAlternates();
   require(!equivalents.contains(wide) && equivalents.at(coordinates) == published && published->mpPath(),
           "Clearing temporary alternates invalidated a published glyph or retained a dangling reference");
   require(layout.getAlternate(code, wide)->mpPath(), "Could not regenerate a cleared alternate");

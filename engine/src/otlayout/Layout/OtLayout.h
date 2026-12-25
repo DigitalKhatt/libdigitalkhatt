@@ -13,6 +13,7 @@
 #include <iostream>
 #include <concepts>
 #include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -343,6 +344,10 @@ class OtLayout {
   GlyphParameters glyphParameters(hb_codepoint_t glyph, std::uint32_t instanceId);
   GlyphInstanceState glyphInstanceState(const hb_glyph_info_t& info);
 
+  // Opt in to reuse between independent batches with an immutable font.
+  // Call only after releasing pointers to temporary glyphs. Editors and
+  // font mutations must continue to use clearAlternates() for a full reset.
+  void trimAlternates(std::size_t capacity = 2048);
   void clearAlternates();
 
   bool parseCppLookup(const std::string& lookupName);
@@ -422,6 +427,7 @@ class OtLayout {
   std::unordered_set<std::string> disabledLookups;
 
   std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis>> tempGlyphs;
+  std::uint64_t alternateClock_ = 0;
   GlyphInstanceStore instanceStore;
   static hb_bool_t glyphInstanceCallback(hb_font_t* font, hb_glyph_instance_operation_t operation, hb_glyph_info_t* info, void* payload, void* userData);
   std::unordered_map<int, std::unordered_map<GlyphParameters, GlyphVis*>> addedGlyphs;

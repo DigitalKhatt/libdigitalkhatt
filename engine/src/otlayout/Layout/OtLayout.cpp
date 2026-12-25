@@ -28,6 +28,7 @@
 #include "digitalkhatt/justify/declpolicy/JustificationCatalog.h"
 #include "automedina/automedina.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cfenv>
 #include <filesystem>
@@ -1214,7 +1215,40 @@ void OtLayout::generateSubstEquivGlyphsLegacy() {
   }
 }
 
+void OtLayout::trimAlternates(std::size_t capacity) {
+  if (!capacity) return clearAlternates();
+
+  std::size_t count = 0;
+  for (const auto& [code, instances] : tempGlyphs) count += instances.size();
+  if (count <= capacity) return;
+
+  // Select the least recent timestamp to keep in linear time. Evict only
+  // between batches because shaping can still hold pointers to older glyphs.
+  std::vector<std::uint64_t> uses;
+  uses.reserve(count);
+  for (const auto& [code, instances] : tempGlyphs)
+    for (const auto& [parameters, glyph] : instances)
+      uses.push_back(glyph.lastAlternateUse_);
+  const auto cutoff = uses.end() - capacity;
+  std::nth_element(uses.begin(), cutoff, uses.end());
+
+  for (auto& [code, instances] : tempGlyphs) {
+    const auto equiv = substEquivGlyphs.find(code);
+    std::erase_if(instances, [&](const auto& entry) {
+      if (entry.second.lastAlternateUse_ >= *cutoff) return false;
+      if (equiv != substEquivGlyphs.end()) {
+        const auto found = equiv->second.find(entry.first);
+        if (found != equiv->second.end() && found->second == &entry.second)
+          equiv->second.erase(found);
+      }
+      return true;
+    });
+  }
+  std::erase_if(tempGlyphs, [](const auto& entry) { return entry.second.empty(); });
+}
+
 void OtLayout::clearAlternates() {
+  alternateClock_ = 0;
   for (const auto& [code, instances] : tempGlyphs) {
     const auto equiv = substEquivGlyphs.find(code);
     if (equiv != substEquivGlyphs.end()) {
@@ -3262,9 +3296,13 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
   };
 
   if (recordSubstitutionEquivalent)
-    if (auto* equivalent = findCached(substEquivGlyphs)) return equivalent;
+    if (auto* equivalent = findCached(substEquivGlyphs)) {
+      if (equivalent->lastAlternateUse_) equivalent->lastAlternateUse_ = ++alternateClock_;
+      return equivalent;
+    }
 
   if (auto* cached = addToFont ? findCached(addedGlyphs) : findCached(tempGlyphs)) {
+    if (!addToFont) cached->lastAlternateUse_ = ++alternateClock_;
     rememberEquivalent(cached);
     return cached;
   }
@@ -3279,6 +3317,7 @@ GlyphVis* OtLayout::getAlternate(int glyphCode, GlyphParameters parameters,
   if (!addToFont) {
     auto& instances = tempGlyphs[stableSourceCode];
     alternateGlyph = &instances.try_emplace(parameters, this, sourceGlyph->name, parameters, source).first->second;
+    alternateGlyph->lastAlternateUse_ = ++alternateClock_;
   } else {
     if (!glyphNamePerCode.empty() &&
         glyphNamePerCode.rbegin()->first ==

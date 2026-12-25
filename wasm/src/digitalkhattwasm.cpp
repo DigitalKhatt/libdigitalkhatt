@@ -67,6 +67,7 @@ EMSCRIPTEN_BINDINGS(digitalkhattwasm) {
     .function("drawPathByName", &OtLayoutMushaf::drawPath)
     .function("shapeText", &OtLayoutMushaf::shapeText)
     .function("displayGlyph", &OtLayoutMushaf::displayGlyph)
+    .function("trimAlternates", &OtLayoutMushaf::trimAlternates)
     .function("clearAlternates", &OtLayoutMushaf::clearAlternates)
     .function("shapeMushafPage", &OtLayoutMushaf::shapeMushafPage)
     .function("mushafPageWidth", &OtLayoutMushaf::mushafPageWidth)

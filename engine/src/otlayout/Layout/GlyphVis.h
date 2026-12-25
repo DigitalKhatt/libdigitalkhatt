@@ -116,6 +116,8 @@ class GlyphVis {
   bool isAlternate = false;
 
  private:
+  friend class OtLayout;
+  std::uint64_t lastAlternateUse_ = 0;
   void readPicture(const MPGlyph& glyph);
   const MPGlyph* picture() const { return alternatePicture_ ? alternatePicture_.get() : sourcePicture_.get(); }
   MPGlyphPtr sourcePicture_;
