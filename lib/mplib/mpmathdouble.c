@@ -163,11 +163,82 @@ static void mp_wrapup_numeric_token(MP mp,unsigned char*start,unsigned char*stop
 /*:2*//*7:*/
 #line 141 "../../../source/texk/web2c/mplibdir/mpmathdouble.w"
 
+/* Keep one set of double operations for both the runtime-selected backend
+   and builds that can resolve calls at link time. Numeric constants below
+   still belong to the individual interpreter. */
+const math_data mp_double_operations = {
+  .allocate = mp_new_number,
+  .free = mp_free_number,
+  .from_int = mp_set_double_from_int,
+  .from_boolean = mp_set_double_from_boolean,
+  .from_scaled = mp_set_double_from_scaled,
+  .from_double = mp_set_double_from_double,
+  .from_addition = mp_set_double_from_addition,
+  .from_substraction = mp_set_double_from_substraction,
+  .from_oftheway = mp_set_double_from_of_the_way,
+  .from_div = mp_set_double_from_div,
+  .from_mul = mp_set_double_from_mul,
+  .from_int_div = mp_set_double_from_int_div,
+  .from_int_mul = mp_set_double_from_int_mul,
+  .negate = mp_number_negate,
+  .add = mp_number_add,
+  .substract = mp_number_substract,
+  .half = mp_number_half,
+  .halfp = mp_number_halfp,
+  .do_double = mp_number_double,
+  .abs = mp_double_abs,
+  .clone = mp_number_clone,
+  .swap = mp_number_swap,
+  .add_scaled = mp_number_add_scaled,
+  .multiply_int = mp_number_multiply_int,
+  .divide_int = mp_number_divide_int,
+  .to_boolean = mp_number_to_boolean,
+  .to_scaled = mp_number_to_scaled,
+  .to_double = mp_number_to_double,
+  .to_int = mp_number_to_int,
+  .odd = mp_number_odd,
+  .equal = mp_number_equal,
+  .less = mp_number_less,
+  .greater = mp_number_greater,
+  .nonequalabs = mp_number_nonequalabs,
+  .round_unscaled = mp_round_unscaled,
+  .floor_scaled = mp_number_floor,
+  .fraction_to_round_scaled = mp_double_fraction_to_round_scaled,
+  .make_scaled = mp_double_number_make_scaled,
+  .make_fraction = mp_double_number_make_fraction,
+  .take_fraction = mp_double_number_take_fraction,
+  .take_scaled = mp_double_number_take_scaled,
+  .velocity = mp_double_velocity,
+  .n_arg = mp_double_n_arg,
+  .m_log = mp_double_m_log,
+  .m_exp = mp_double_m_exp,
+  .m_unif_rand = mp_double_m_unif_rand,
+  .m_norm_rand = mp_double_m_norm_rand,
+  .pyth_add = mp_double_pyth_add,
+  .pyth_sub = mp_double_pyth_sub,
+  .fraction_to_scaled = mp_number_fraction_to_scaled,
+  .scaled_to_fraction = mp_number_scaled_to_fraction,
+  .scaled_to_angle = mp_number_scaled_to_angle,
+  .angle_to_scaled = mp_number_angle_to_scaled,
+  .init_randoms = mp_init_randoms,
+  .sin_cos = mp_double_sin_cos,
+  .slow_add = mp_double_slow_add,
+  .sqrt = mp_double_square_rt,
+  .print = mp_double_print_number,
+  .tostring = mp_double_number_tostring,
+  .modulo = mp_number_modulo,
+  .ab_vs_cd = mp_ab_vs_cd,
+  .crossing_point = mp_double_crossing_point,
+  .scan_numeric = mp_double_scan_numeric_token,
+  .scan_fractional = mp_double_scan_fractional_token,
+  .free_math = mp_free_double_math,
+  .set_precision = mp_double_set_precision,
+};
+
 void*mp_initialize_double_math(MP mp){
 math_data*math= (math_data*)mp_xmalloc(mp,1,sizeof(math_data));
 
-math->allocate= mp_new_number;
-math->free= mp_free_number;
+*math = mp_double_operations;
 mp_new_number(mp,&math->precision_default,mp_scaled_type);
 math->precision_default.data.dval= 16*unity;
 mp_new_number(mp,&math->precision_max,mp_scaled_type);
@@ -247,70 +318,6 @@ math->equation_threshold_t.data.dval= equation_threshold;
 mp_new_number(mp,&math->tfm_warn_threshold_t,mp_scaled_type);
 math->tfm_warn_threshold_t.data.dval= tfm_warn_threshold;
 
-math->from_int= mp_set_double_from_int;
-math->from_boolean= mp_set_double_from_boolean;
-math->from_scaled= mp_set_double_from_scaled;
-math->from_double= mp_set_double_from_double;
-math->from_addition= mp_set_double_from_addition;
-math->from_substraction= mp_set_double_from_substraction;
-math->from_oftheway= mp_set_double_from_of_the_way;
-math->from_div= mp_set_double_from_div;
-math->from_mul= mp_set_double_from_mul;
-math->from_int_div= mp_set_double_from_int_div;
-math->from_int_mul= mp_set_double_from_int_mul;
-math->negate= mp_number_negate;
-math->add= mp_number_add;
-math->substract= mp_number_substract;
-math->half= mp_number_half;
-math->halfp= mp_number_halfp;
-math->do_double= mp_number_double;
-math->abs= mp_double_abs;
-math->clone= mp_number_clone;
-math->swap= mp_number_swap;
-math->add_scaled= mp_number_add_scaled;
-math->multiply_int= mp_number_multiply_int;
-math->divide_int= mp_number_divide_int;
-math->to_boolean= mp_number_to_boolean;
-math->to_scaled= mp_number_to_scaled;
-math->to_double= mp_number_to_double;
-math->to_int= mp_number_to_int;
-math->odd= mp_number_odd;
-math->equal= mp_number_equal;
-math->less= mp_number_less;
-math->greater= mp_number_greater;
-math->nonequalabs= mp_number_nonequalabs;
-math->round_unscaled= mp_round_unscaled;
-math->floor_scaled= mp_number_floor;
-math->fraction_to_round_scaled= mp_double_fraction_to_round_scaled;
-math->make_scaled= mp_double_number_make_scaled;
-math->make_fraction= mp_double_number_make_fraction;
-math->take_fraction= mp_double_number_take_fraction;
-math->take_scaled= mp_double_number_take_scaled;
-math->velocity= mp_double_velocity;
-math->n_arg= mp_double_n_arg;
-math->m_log= mp_double_m_log;
-math->m_exp= mp_double_m_exp;
-math->m_unif_rand= mp_double_m_unif_rand;
-math->m_norm_rand= mp_double_m_norm_rand;
-math->pyth_add= mp_double_pyth_add;
-math->pyth_sub= mp_double_pyth_sub;
-math->fraction_to_scaled= mp_number_fraction_to_scaled;
-math->scaled_to_fraction= mp_number_scaled_to_fraction;
-math->scaled_to_angle= mp_number_scaled_to_angle;
-math->angle_to_scaled= mp_number_angle_to_scaled;
-math->init_randoms= mp_init_randoms;
-math->sin_cos= mp_double_sin_cos;
-math->slow_add= mp_double_slow_add;
-math->sqrt= mp_double_square_rt;
-math->print= mp_double_print_number;
-math->tostring= mp_double_number_tostring;
-math->modulo= mp_number_modulo;
-math->ab_vs_cd= mp_ab_vs_cd;
-math->crossing_point= mp_double_crossing_point;
-math->scan_numeric= mp_double_scan_numeric_token;
-math->scan_fractional= mp_double_scan_fractional_token;
-math->free_math= mp_free_double_math;
-math->set_precision= mp_double_set_precision;
 return(void*)math;
 }
 

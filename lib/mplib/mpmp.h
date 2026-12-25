@@ -1537,10 +1537,18 @@ typedef struct mp_cmykcolor_node_data*mp_cmykcolor_node;
 
 #define mp_fraction mp_number
 #define mp_angle mp_number
-#define new_number(A) (((math_data *)(mp->math))->allocate)(mp, &(A), mp_scaled_type)
-#define new_fraction(A) (((math_data *)(mp->math))->allocate)(mp, &(A), mp_fraction_type)
-#define new_angle(A) (((math_data *)(mp->math))->allocate)(mp, &(A), mp_angle_type)
-#define free_number(A) (((math_data *)(mp->math))->free)(mp, &(A))
+/* A fixed backend lets LTO inline arithmetic in the token and expression
+   loops. The general build still selects its operations per interpreter. */
+#ifdef DIGITALKHATT_MPLIB_DOUBLE_ONLY
+extern const math_data mp_double_operations;
+#define mp_math_op(op) (mp_double_operations.op)
+#else
+#define mp_math_op(op) (((math_data *)(mp->math))->op)
+#endif
+#define new_number(A) mp_math_op(allocate)(mp, &(A), mp_scaled_type)
+#define new_fraction(A) mp_math_op(allocate)(mp, &(A), mp_fraction_type)
+#define new_angle(A) mp_math_op(allocate)(mp, &(A), mp_angle_type)
+#define free_number(A) mp_math_op(free)(mp, &(A))
 
 /*:459*//*462:*/
 #line 11279 "../../../source/texk/web2c/mplibdir/mp.w"
