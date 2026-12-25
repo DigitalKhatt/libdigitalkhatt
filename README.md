@@ -26,6 +26,28 @@ build/tools/digitalkhatt_generate_opentype --profile justification -o madina.otf
 
 Use the whole-glyph comparison tool to compare two DKLY v4 exports. [Binary comparison guide](tools/compare_layout_binaries.md)
 
+## Export the Quran corpus
+
+Export one UTF-8 JSON corpus for any number of page layouts. The exporter
+reads the SQLite `words` table and uses the engine’s text preparation. It
+requires neither a layout table nor a font plugin.
+
+```sh
+cmake --build build --target digitalkhatt_generate_quran_text --config Release
+build/tools/digitalkhatt_generate_quran_text --database /path/to/quran-data.sqlite -o quran_corpus.json
+```
+
+The defaults are the configured `DIGITALKHATT_QURAN_DATABASE`, column
+`dk_v2` and output file `quran_corpus.json`. Use `--column` to select another
+text column. Native transformations are enabled by default, including CGJ
+insertion and spacing after ۞. Pass `--no-transform` to keep database words
+verbatim.
+
+Each element of `words` represents one database token, including verse
+markers and words containing internal spaces. Index it by `word_number_all`
+minus one. The engine supplies `titles` and `basmalas` indexed by surah
+number minus one. The reader’s layout determines where they appear.
+
 ## Browser runtime
 
 The Emscripten build produces `digitalkhattwasm.js` and `digitalkhattwasm.wasm` in `build-wasm/wasm/`. Include the license and MPLib notices from that directory when distributing the binaries. [Engine license](LICENSE) · [MPLib notices](MPLib-NOTICES.txt)

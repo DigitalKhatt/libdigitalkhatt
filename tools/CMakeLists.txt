@@ -1,5 +1,12 @@
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+add_executable(digitalkhatt_generate_quran_text generate_quran_text.cpp MushafCorpus.cpp)
+target_link_libraries(digitalkhatt_generate_quran_text PRIVATE
+  digitalkhatt::otlayout ${DIGITALKHATT_SQLITE3_LIBRARY})
+target_compile_definitions(digitalkhatt_generate_quran_text PRIVATE
+  DIGITALKHATT_QURAN_DATABASE="${DIGITALKHATT_QURAN_DATABASE}"
+)
+
 add_executable(digitalkhatt_generate_mushaf generate_mushaf.cpp MushafCorpus.cpp)
 target_link_libraries(digitalkhatt_generate_mushaf PRIVATE
   digitalkhatt::pdf digitalkhatt_layout_export ${DIGITALKHATT_SQLITE3_LIBRARY})
@@ -43,10 +50,15 @@ target_compile_definitions(digitalkhatt_compare_extreme_lines PRIVATE
 )
 
 if(BUILD_TESTING)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME digitalkhatt.quran_text_export COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/export_text.py"
+      "$<TARGET_FILE:digitalkhatt_generate_quran_text>")
+  endif()
   add_test(NAME digitalkhatt.comparison_geometry
     COMMAND digitalkhatt_compare_extreme_lines --self-test)
   if(EXISTS "${CMAKE_SOURCE_DIR}/oldmadinafont/oldmadina.mp" AND EXISTS "${DIGITALKHATT_QURAN_DATABASE}")
-    find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
       set(pdfkit_test_args)
       if(APPLE)
@@ -62,7 +74,6 @@ if(BUILD_TESTING)
     endif()
   endif()
   if(DIGITALKHATT_BUILD_FONT_PROJECTS AND EXISTS "${CMAKE_SOURCE_DIR}/madinafont/madina.mp")
-    find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
       add_test(NAME digitalkhatt.cli_glyph_sources COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/engine/tests/project/cli_glyph_sources.py"

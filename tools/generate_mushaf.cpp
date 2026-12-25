@@ -63,18 +63,6 @@ template<class T> void writeJson(const T& value, const fs::path& path) {
   if (glz::write<glz::opts{.prettify=true}>(value, text)) throw std::runtime_error("Cannot serialize run data");
   writeText(text, path);
 }
-std::string utf8(TextView text) {
-  std::string result;
-  for (size_t i = 0; i < text.size(); ++i) {
-    uint32_t c = text[i];
-    if (c >= 0xd800 && c <= 0xdbff && i+1<text.size()) c = 0x10000+((c-0xd800)<<10)+(text[++i]-0xdc00);
-    if (c<128) result += char(c);
-    else if (c<2048) { result += char(0xc0|(c>>6)); result += char(0x80|(c&63)); }
-    else if (c<65536) { result += char(0xe0|(c>>12)); result += char(0x80|((c>>6)&63)); result += char(0x80|(c&63)); }
-    else { result += char(0xf0|(c>>18)); result += char(0x80|((c>>12)&63)); result += char(0x80|((c>>6)&63)); result += char(0x80|(c&63)); }
-  }
-  return result;
-}
 std::string checksum(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) throw std::runtime_error("Cannot checksum " + path.string());
