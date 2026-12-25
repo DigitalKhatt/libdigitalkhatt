@@ -12,9 +12,16 @@ add_executable(digitalkhattwasm src/digitalkhattwasm.cpp)
 if(NOT TARGET digitalkhatt::otlayout)
   add_subdirectory(.. libdigitalkhatt)
 endif()
-target_link_libraries(digitalkhattwasm PRIVATE digitalkhatt::otlayout)
-target_compile_options(digitalkhattwasm PRIVATE -fexceptions)
-target_compile_definitions(digitalkhattwasm PRIVATE HB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR COMPILING_DLL)
+include(BrowserModule.cmake)
+digitalkhatt_browser_module(digitalkhattwasm)
+
+# A static host supplies the font factory registry. Keep the dynamic plugin
+# build available when building libdigitalkhatt independently.
+if(DIGITALKHATTWASM_FONT_REGISTRY)
+  target_sources(digitalkhattwasm PRIVATE "${DIGITALKHATTWASM_FONT_REGISTRY}")
+  target_compile_definitions(digitalkhattwasm PRIVATE DIGITALKHATTWASM_STATIC_FONTS)
+  return()
+endif()
 
 # Naming the side modules at link time lets Emscripten keep exactly the
 # imports they use. Without a font list, export the runtime for dlopen().
@@ -25,15 +32,3 @@ if(DIGITALKHATTWASM_LOAD_TIME_LINK AND DIGITALKHATTWASM_FONT_MODULES)
 else()
   target_link_options(digitalkhattwasm PRIVATE -sMAIN_MODULE=1)
 endif()
-
-target_link_options(digitalkhattwasm PRIVATE
-  --bind
-  -sDISABLE_EXCEPTION_CATCHING=0
-  -sALLOW_MEMORY_GROWTH=1
-  # Old Madina expands nested derived glyphs on the shared C++ stack.
-  -sSTACK_SIZE=1048576
-  "-sEXPORTED_RUNTIME_METHODS=FS,getExceptionMessage"
-  -sMODULARIZE=1
-  -sEXPORT_ES6=1
-  -sENVIRONMENT=web,worker
-  $<$<CONFIG:Debug>:-g>)

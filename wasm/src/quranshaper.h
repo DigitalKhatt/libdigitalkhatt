@@ -25,6 +25,10 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef DIGITALKHATTWASM_STATIC_FONTS
+OtLayout::FontFactory webFontFactory(const std::string& project);
+#endif
+
 struct PageResult {
   std::vector<LineLayoutInfo> page;
   std::vector<digitalkhatt::TextString> originalPage;
@@ -60,7 +64,11 @@ public:
     initializationStage = "registering glyph sources";
     digitalkhatt::project::ProjectGlyphSources::load(fontFile).registerWith(mpFont);
     initializationStage = "OtLayout construction";
+#ifdef DIGITALKHATTWASM_STATIC_FONTS
+    layout = std::make_unique<OtLayout>(&mpFont, true, false, webFontFactory(fontFile));
+#else
     layout = std::make_unique<OtLayout>(&mpFont, true);
+#endif
     layout->complexChainFormat = format;
     layout->useNormAxisValues = false;
     initializationStage = "feature loading";
